@@ -125,6 +125,7 @@ def run_research_pilot(
     result = research_pilot_graph.invoke(initial_state)
 
     writer_result = result["writer_result"]
+    validation = writer_result.get("validation", {})
 
     return {
         "query": result["query"],
@@ -134,6 +135,7 @@ def run_research_pilot(
         "analysis_report": result["analysis_report"],
         "report": writer_result.get("report", ""),
         "citation_registry": writer_result.get("registry", []),
-        "validation": writer_result.get("validation", {}),
+        "validation": validation,
+        "report_validated": bool(validation.get("valid")),
         "export_path": writer_result.get("export_path"),
     }

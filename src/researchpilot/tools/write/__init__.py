@@ -18,7 +18,8 @@ import re
 from collections import defaultdict
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit, urlunsplit
+
+from researchpilot.tools.citations import build_source_registry, normalize_url
 
 __all__ = ["ReportWritingTools"]
 
@@ -260,7 +261,6 @@ class ReportWritingTools:
             return item, None
         return str(item), None
 
-
     def build_citation_registry(
         self,
         sources: list[dict[str, Any]],
@@ -271,49 +271,7 @@ class ReportWritingTools:
         de-duplicated by normalized URL. Pass sources in a deterministic order
         so the same report keeps the same references when regenerated.
         """
-        registry: list[dict[str, Any]] = []
-        seen_urls: set[str] = set()
-        used_ids: set[str] = set()
-
-        for source in sources:
-            if not isinstance(source, dict):
-                continue
-
-            url = source.get("url")
-            if not isinstance(url, str) or not url.strip():
-                continue
-
-            normalized_url = self._normalize_url(url)
-            if normalized_url in seen_urls:
-                continue
-            seen_urls.add(normalized_url)
-
-            reference = len(registry) + 1
-            base_id = (
-                str(source.get("id") or f"S{reference}").strip() or f"S{reference}"
-            )
-            source_id = base_id
-            suffix = 2
-            while source_id in used_ids:
-                source_id = f"{base_id}-{suffix}"
-                suffix += 1
-            used_ids.add(source_id)
-
-            registry.append(
-                {
-                    "id": source_id,
-                    "reference": reference,
-                    "citation": f"[{reference}]",
-                    "title": str(source.get("title") or "Untitled source").strip(),
-                    "url": url.strip(),
-                    "normalized_url": normalized_url,
-                    "author": self._author_text(source),
-                    "publisher": source.get("publisher"),
-                    "published_date": self._published_date(source),
-                }
-            )
-
-        return registry
+        return build_source_registry(sources)
 
     def insert_citations(
         self,
@@ -407,12 +365,7 @@ class ReportWritingTools:
     @staticmethod
     def _normalize_url(url: str) -> str:
         """Normalize trivial URL differences for citation de-duplication."""
-        parts = urlsplit(url.strip())
-        scheme = (parts.scheme or "https").lower()
-        netloc = parts.netloc.lower()
-        path = parts.path.rstrip("/") or "/"
-        # Fragments never identify different content, while query strings can.
-        return urlunsplit((scheme, netloc, path, parts.query, ""))
+        return normalize_url(url)
 
     @staticmethod
     def _author_text(source: dict[str, Any]) -> str:

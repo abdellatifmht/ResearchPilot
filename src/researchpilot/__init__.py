@@ -25,7 +25,12 @@ def main():
             print("\nSource Summaries:")
             for summary in summaries[:5]:
                 if isinstance(summary, dict):
-                    print(f"- {summary.get('source_url', '')}: {summary.get('summary', '')}")
+                    source_id = summary.get("source_id", "")
+                    prefix = f"[{source_id}] " if source_id else ""
+                    print(
+                        f"- {prefix}{summary.get('source_url', '')}: "
+                        f"{summary.get('summary', '')}"
+                    )
         else:
             print("No source summaries available.")
 
@@ -36,10 +41,11 @@ def main():
                 if isinstance(fact, dict):
                     print(f"- {fact.get('statement', '')}")
                     print(f"  Category: {fact.get('category', '')}")
-                    print(f"  Source URLs: {', '.join(fact.get('source_urls', []))}")
+                    print(f"  Source IDs: {', '.join(fact.get('source_ids', []))}")
+                    print(f"  Confidence: {fact.get('confidence', 'medium')}")
         else:
             print("No atomic facts available.")
-        
+
         contradictions = analysis_report.get("contradictions", [])
         if contradictions:
             print("\nContradictions:")
@@ -49,6 +55,13 @@ def main():
         else:
             print("\nNo contradictions available.")
 
+        validation = result.get("validation") or {}
+        status = "passed" if result.get("report_validated") else "not passed"
+        print(f"\nValidation: {status}")
+        unsupported = (validation.get("factual") or {}).get("unsupported_claims", [])
+        if unsupported:
+            print(f"Unsupported claims: {len(unsupported)}")
+
         path = result.get("export_path")
         if path:
             print(f"\nReport exported to: {path}")
@@ -57,6 +70,7 @@ def main():
 
     else:
         print(result)
+
 
 if __name__ == "__main__":
     main()

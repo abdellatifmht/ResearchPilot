@@ -1,4 +1,4 @@
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_core.tools import tool
@@ -6,6 +6,7 @@ from langchain_google_genai import ChatGoogleGenerativeAI
 from pydantic import BaseModel, Field
 
 from researchpilot.tools.analysis import SourceContentTools
+from researchpilot.tools.citations import build_source_registry, normalize_url
 from researchpilot.utils import PAGE_CONTENT_LIMIT, get_gemini_api_key
 
 source_tools = SourceContentTools()
@@ -16,6 +17,10 @@ class SourceSummary(BaseModel):
 
     source_url: str
     summary: str
+    source_id: str = Field(
+        default="",
+        description="Stable registry id such as S1, filled by the pipeline.",
+    )
 
 
 class AtomicFact(BaseModel):
@@ -29,8 +34,18 @@ class AtomicFact(BaseModel):
             "when building report sections."
         ),
     )
-    source_urls: list[str] = Field(min_length=1)
+    source_urls: list[str] = Field(default_factory=list)
     evidence: str
+    source_ids: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Stable registry ids (S1, S2, ...) for the sources supporting this fact."
+        ),
+    )
+    confidence: Literal["high", "medium", "low"] = Field(
+        default="medium",
+        description="How strongly the supplied evidence supports the statement.",
+    )
 
 
 class Contradiction(BaseModel):
@@ -42,6 +57,8 @@ class Contradiction(BaseModel):
     source_b_url: str
     source_b_position: str
     explanation: str
+    source_a_id: str = ""
+    source_b_id: str = ""
 
 
 class AnalysisReport(BaseModel):
@@ -60,9 +77,7 @@ def fetch_source_content(urls: list[str]) -> list[dict[str, str]]:
 
     valid_urls = list(
         dict.fromkeys(
-            url.strip()
-            for url in urls
-            if isinstance(url, str) and url.strip()
+            url.strip() for url in urls if isinstance(url, str) and url.strip()
         )
     )
 
@@ -73,7 +88,6 @@ def fetch_source_content(urls: list[str]) -> list[dict[str, str]]:
 
 
 analysis_tools = [fetch_source_content]
-
 
 
 ANALYSIS_PROMPT = """
@@ -95,7 +109,12 @@ Requirements:
 - Categories must describe the subject matter, not the source or the tone.
 - Associate every fact with one or more exact source URLs and a short evidence
   quote or faithful excerpt from those sources.
+- Also report the matching source ids (S1, S2, ...) shown in the input.
+- Rate confidence as high, medium, or low according to how directly the
+  supplied evidence supports the fact.
 - Do not associate a fact with a source that does not support it.
+- If the evidence only mentions the topic without confirming the specific
+  claim, use a lower confidence or do not report the fact.
 - Detect contradictions only when sources make incompatible claims about the
   same subject.
 - Differences in scope, date, definitions, or uncertainty are not automatically
@@ -129,8 +148,21 @@ def _source_urls(sources: list[dict[str, Any]]) -> list[str]:
     return list(dict.fromkeys(urls))
 
 
-def _content_for_analysis(pages: list[dict[str, Any]]) -> str:
+def _content_for_analysis(
+    pages: list[dict[str, Any]],
+    registry: list[dict[str, Any]] | None = None,
+) -> str:
     """Format retrieved pages for the analysis model."""
+    if registry is None:
+        registry = build_source_registry(
+            [{"url": page["url"]} for page in pages if isinstance(page.get("url"), str)]
+        )
+
+    by_url = {
+        str(source["normalized_url"]): source
+        for source in registry
+        if source.get("normalized_url")
+    }
     sections: list[str] = []
 
     for page in pages:
@@ -143,12 +175,109 @@ def _content_for_analysis(pages: list[dict[str, Any]]) -> str:
         if not isinstance(content, str) or not content.strip():
             continue
 
+        source = by_url.get(normalize_url(url))
+        source_id = str(source["id"]) if source else "UNKNOWN"
+
         sections.append(
+            f"SOURCE ID: {source_id}\n"
             f"SOURCE URL: {url.strip()}\n"
             f"SOURCE CONTENT:\n{content[:PAGE_CONTENT_LIMIT]}"
         )
 
     return "\n\n---\n\n".join(sections)
+
+
+def _normalize_report_sources(
+    report: AnalysisReport,
+    registry: list[dict[str, Any]],
+) -> AnalysisReport:
+    """Attach registry ids and reject sources that were not supplied."""
+    by_id = {str(source["id"]): source for source in registry}
+    by_url = {
+        str(source["normalized_url"]): source
+        for source in registry
+        if source.get("normalized_url")
+    }
+
+    invalid_urls: set[str] = set()
+    invalid_ids: set[str] = set()
+    unsourced_facts: list[str] = []
+
+    for summary in report.source_summaries:
+        source = by_url.get(normalize_url(summary.source_url))
+        if source is None:
+            invalid_urls.add(summary.source_url)
+            continue
+        summary.source_url = str(source["url"])
+        summary.source_id = str(source["id"])
+
+    for fact in report.atomic_facts:
+        source_ids: list[str] = []
+        source_urls: list[str] = []
+
+        for source_id in fact.source_ids:
+            text = source_id.strip()
+            source = by_id.get(text) or by_url.get(normalize_url(text))
+            if source is None:
+                invalid_ids.add(text)
+                continue
+            if source["id"] not in source_ids:
+                source_ids.append(str(source["id"]))
+            if source["url"] not in source_urls:
+                source_urls.append(str(source["url"]))
+
+        for url in fact.source_urls:
+            source = by_url.get(normalize_url(url))
+            if source is None:
+                invalid_urls.add(url)
+                continue
+            if source["id"] not in source_ids:
+                source_ids.append(str(source["id"]))
+            if source["url"] not in source_urls:
+                source_urls.append(str(source["url"]))
+
+        if not source_urls and source_ids:
+            source_urls = [
+                str(by_id[source_id]["url"])
+                for source_id in source_ids
+                if source_id in by_id
+            ]
+
+        fact.source_ids = source_ids
+        fact.source_urls = source_urls
+        if not source_ids:
+            unsourced_facts.append(fact.statement)
+
+    for contradiction in report.contradictions:
+        for url_field, id_field in (
+            ("source_a_url", "source_a_id"),
+            ("source_b_url", "source_b_id"),
+        ):
+            url = getattr(contradiction, url_field)
+            source = by_url.get(normalize_url(url))
+            if source is None:
+                invalid_urls.add(url)
+                continue
+            setattr(contradiction, url_field, str(source["url"]))
+            setattr(contradiction, id_field, str(source["id"]))
+
+    if invalid_urls or invalid_ids or unsourced_facts:
+        details = []
+        if invalid_urls:
+            details.append("URLs: " + ", ".join(sorted(invalid_urls)))
+        if invalid_ids:
+            details.append("ids: " + ", ".join(sorted(invalid_ids)))
+        if unsourced_facts:
+            details.append(
+                "facts without a usable source: " + "; ".join(unsourced_facts)
+            )
+        raise ValueError(
+            "The analysis contains invalid or unsourced source references ("
+            + "; ".join(details)
+            + ")."
+        )
+
+    return report
 
 
 def _normalize_language(language: str) -> str:
@@ -163,12 +292,23 @@ def _normalize_language(language: str) -> str:
         language = language.split("-", maxsplit=1)[0]
 
     supported = {
-        "ar", "de", "en", "es", "fr", "it", "ja",
-        "ko", "nl", "pl", "pt", "ru", "tr", "zh",
+        "ar",
+        "de",
+        "en",
+        "es",
+        "fr",
+        "it",
+        "ja",
+        "ko",
+        "nl",
+        "pl",
+        "pt",
+        "ru",
+        "tr",
+        "zh",
     }
 
     return language if language in supported else "en"
-
 
 
 def analyze_sources(
@@ -180,24 +320,22 @@ def analyze_sources(
     urls = _source_urls(sources)
 
     if not urls:
-        raise ValueError(
-            "At least one source with a valid URL is required."
-        )
+        raise ValueError("At least one source with a valid URL is required.")
+
+    registry = build_source_registry(sources)
+    if not registry:
+        raise ValueError("At least one source with a valid URL is required.")
 
     # Fetch the source pages once.
-    pages = source_tools.fetch_pages(urls)
+    pages = source_tools.fetch_pages([str(source["url"]) for source in registry])
 
     if not pages:
-        raise RuntimeError(
-            "No source content could be retrieved for analysis."
-        )
+        raise RuntimeError("No source content could be retrieved for analysis.")
 
-    formatted_content = _content_for_analysis(pages)
+    formatted_content = _content_for_analysis(pages, registry)
 
     if not formatted_content.strip():
-        raise RuntimeError(
-            "Retrieved pages did not contain readable content."
-        )
+        raise RuntimeError("Retrieved pages did not contain readable content.")
 
     requested_language = _normalize_language(language)
     prompt = ANALYSIS_PROMPT.format(language=requested_language)
@@ -215,7 +353,7 @@ def analyze_sources(
         ]
     )
 
-    return cast(AnalysisReport, response)
+    return _normalize_report_sources(cast(AnalysisReport, response), registry)
 
 
 def analysis_agent(
