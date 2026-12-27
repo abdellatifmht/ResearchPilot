@@ -1,13 +1,13 @@
-from typing import Any, Literal, cast
+from typing import Any, Literal
 
 from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_core.tools import tool
-from langchain_google_genai import ChatGoogleGenerativeAI
 from pydantic import BaseModel, Field
 
 from researchpilot.tools.analysis import SourceContentTools
 from researchpilot.tools.citations import build_source_registry, normalize_url
-from researchpilot.utils import PAGE_CONTENT_LIMIT, get_gemini_api_key
+from researchpilot.utils import PAGE_CONTENT_LIMIT
+from researchpilot.utils.config import get_structured_model
 
 source_tools = SourceContentTools()
 
@@ -127,14 +127,6 @@ Requirements:
 """
 
 
-llm = ChatGoogleGenerativeAI(
-    model="gemini-3.5-flash-lite",
-    api_key=get_gemini_api_key(),
-)
-
-structured_llm = llm.with_structured_output(AnalysisReport)
-
-
 def _source_urls(sources: list[dict[str, Any]]) -> list[str]:
     """Return unique, non-empty source URLs."""
     urls: list[str] = []
@@ -176,7 +168,9 @@ def _content_for_analysis(
             continue
 
         source = by_url.get(normalize_url(url))
-        source_id = str(source["id"]) if source else "UNKNOWN"
+        if source is None:
+            continue
+        source_id = str(source["id"])
 
         sections.append(
             f"SOURCE ID: {source_id}\n"
@@ -226,6 +220,8 @@ def _normalize_report_sources(
             if source["url"] not in source_urls:
                 source_urls.append(str(source["url"]))
 
+        ids_from_model = set(source_ids)
+        ids_from_urls: set[str] = set()
         for url in fact.source_urls:
             source = by_url.get(normalize_url(url))
             if source is None:
@@ -236,12 +232,10 @@ def _normalize_report_sources(
             if source["url"] not in source_urls:
                 source_urls.append(str(source["url"]))
 
-        if not source_urls and source_ids:
-            source_urls = [
-                str(by_id[source_id]["url"])
-                for source_id in source_ids
-                if source_id in by_id
-            ]
+            ids_from_urls.add(str(source["id"]))
+
+        if ids_from_model and ids_from_urls and ids_from_model != ids_from_urls:
+            raise ValueError("Conflicting source ids and URLs for the same fact.")
 
         fact.source_ids = source_ids
         fact.source_urls = source_urls
@@ -332,6 +326,15 @@ def analyze_sources(
     if not pages:
         raise RuntimeError("No source content could be retrieved for analysis.")
 
+    # Preserve the original ids while excluding pages we could not actually read.
+    readable = {
+        normalize_url(page["url"])
+        for page in pages
+        if isinstance(page.get("url"), str)
+        and isinstance(page.get("content"), str)
+        and page["content"].strip()
+    }
+    registry = [source for source in registry if source["normalized_url"] in readable]
     formatted_content = _content_for_analysis(pages, registry)
 
     if not formatted_content.strip():
@@ -340,7 +343,7 @@ def analyze_sources(
     requested_language = _normalize_language(language)
     prompt = ANALYSIS_PROMPT.format(language=requested_language)
 
-    response = structured_llm.invoke(
+    response = get_structured_model(AnalysisReport).invoke(
         [
             SystemMessage(content=prompt),
             HumanMessage(
@@ -353,7 +356,7 @@ def analyze_sources(
         ]
     )
 
-    return _normalize_report_sources(cast(AnalysisReport, response), registry)
+    return _normalize_report_sources(AnalysisReport.model_validate(response), registry)
 
 
 def analysis_agent(

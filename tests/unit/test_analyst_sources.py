@@ -1,9 +1,6 @@
-import os
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
-
-os.environ.setdefault("GEMINI_API_KEY", "test-key")
 
 from researchpilot.agents import analyst
 from researchpilot.agents.analyst import (
@@ -55,8 +52,8 @@ class AnalystSourceIdTests(unittest.TestCase):
             ),
             patch.object(
                 analyst,
-                "structured_llm",
-                SimpleNamespace(invoke=lambda messages: _report()),
+                "get_structured_model",
+                return_value=SimpleNamespace(invoke=lambda messages: _report()),
             ),
         ):
             result = analyze_sources(SOURCES, language="en")
@@ -76,8 +73,8 @@ class AnalystSourceIdTests(unittest.TestCase):
             ),
             patch.object(
                 analyst,
-                "structured_llm",
-                SimpleNamespace(invoke=lambda messages: report),
+                "get_structured_model",
+                return_value=SimpleNamespace(invoke=lambda messages: report),
             ),
         ):
             result = analyze_sources(SOURCES, language="en")
@@ -99,12 +96,29 @@ class AnalystSourceIdTests(unittest.TestCase):
             ),
             patch.object(
                 analyst,
-                "structured_llm",
-                SimpleNamespace(invoke=lambda messages: report),
+                "get_structured_model",
+                return_value=SimpleNamespace(invoke=lambda messages: report),
             ),
             self.assertRaisesRegex(ValueError, "invalid or unsourced"),
         ):
             analyze_sources(SOURCES, language="en")
+
+    def test_unread_source_is_rejected_even_if_in_search_results(self):
+        other = "https://example.com/b"
+        with (
+            patch.object(analyst.source_tools, "fetch_pages", return_value=PAGES),
+            patch.object(analyst, "get_structured_model") as model,
+            self.assertRaisesRegex(ValueError, "invalid or unsourced"),
+        ):
+            model.return_value.invoke.return_value = _report(source_url=other)
+            analyze_sources([*SOURCES, {"url": other}])
+
+    def test_conflicting_ids_and_urls_are_rejected(self):
+        registry = analyst.build_source_registry(
+            [*SOURCES, {"url": "https://example.com/b"}]
+        )
+        with self.assertRaisesRegex(ValueError, "Conflicting"):
+            analyst._normalize_report_sources(_report(source_ids=["S2"]), registry)
 
     def test_content_includes_stable_source_ids(self) -> None:
         content = analyst._content_for_analysis(

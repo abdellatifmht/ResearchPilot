@@ -14,27 +14,27 @@ help: ## Show available targets
 install: sync ## Create or update the virtual environment
 
 sync: ## Synchronize dependencies from uv.lock
-	$(UV) sync
+	$(UV) sync --locked
 
 test: ## Run the unit test suite
-	$(UV) run python -m unittest discover -s $(TEST_DIR) -p 'test*.py' -v
+	$(UV) run --locked python -m unittest discover -s $(TEST_DIR) -p 'test*.py' -v
 
 lint: ## Run Ruff lint checks
-	$(UV) run --with ruff ruff check .
+	$(UV) run --locked ruff check .
 
 format: ## Format Python files with Ruff
-	$(UV) run --with ruff ruff format .
+	$(UV) run --locked ruff format .
 
 format-check: ## Check Python formatting without changing files
-	$(UV) run --with ruff ruff format --check .
+	$(UV) run --locked ruff format --check .
 
 typecheck: ## Run the Pyright type checker
-	$(UV) run --with pyright pyright
+	$(UV) run --locked pyright
 
 check: format-check lint typecheck test ## Run all quality checks and tests
 
 run: ## Run the application
-	$(UV) run $(PACKAGE)
+	$(UV) run --locked $(PACKAGE)
 
 build: ## Build the distributable package
 	$(UV) build

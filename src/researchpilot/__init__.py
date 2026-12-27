@@ -1,76 +1,130 @@
+import argparse
+import os
+import sys
+from typing import Any
+
+from .agents.researcher import SUPPORTED_LANGUAGES
 from .graph import run_research_pilot
 
 
-def main():
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description="Research a question and write a cited Markdown report."
+    )
+    parser.add_argument(
+        "query", nargs="?", help="Research question (interactive if omitted)"
+    )
+    parser.add_argument(
+        "--language",
+        choices=sorted(SUPPORTED_LANGUAGES),
+        help="Report language (default: auto-detect)",
+    )
+    parser.add_argument(
+        "--output-dir", default="reports", help="Directory for research_report.md"
+    )
+    parser.add_argument(
+        "--no-export",
+        action="store_true",
+        help="Print the report without writing a file",
+    )
+    args = parser.parse_args(argv)
+    missing = [
+        name
+        for name in ("GEMINI_API_KEY", "TAVILY_API_KEY")
+        if not os.getenv(name, "").strip()
+    ]
+    if missing:
+        print(f"Set {', '.join(missing)} in .env or the environment.", file=sys.stderr)
+        return 2
+
     try:
-        query = input("Enter your research query: ")
-    except EOFError:
-        return
+        query = (
+            args.query
+            if args.query is not None
+            else input("Enter your research query: ")
+        )
+        result = run_research_pilot(
+            query,
+            language=args.language,
+            output_format=None if args.no_export else "markdown",
+            output_dir=args.output_dir,
+        )
+    except EOFError, KeyboardInterrupt:
+        return 130
+    except (ValueError, RuntimeError) as exc:
+        print(f"ResearchPilot: {exc}", file=sys.stderr)
+        return 1
 
-    result = run_research_pilot(query)
+    _print_result(result)
+    if args.no_export:
+        print(result["report"])
+    return 0 if result["report_validated"] else 3
 
+
+def _print_result(result: dict[str, Any]) -> None:
     print("Research Agent Result:")
-    if isinstance(result, dict):
-        print(result.get("research_output", ""))
-        print("\nSources:")
-        for source in result.get("sources") or []:
-            if isinstance(source, dict):
-                print(f"- {source.get('url', '')}")
-        print("\nAnalysis Report:")
+    print(result.get("research_output", ""))
+    print("\nSources:")
+    for source in result.get("sources") or []:
+        if isinstance(source, dict):
+            print(f"- {source.get('url', '')}")
+    print("\nAnalysis Report:")
 
-        analysis_report = result.get("analysis_report") or {}
-        summaries = analysis_report.get("source_summaries", [])
+    analysis_report = result.get("analysis_report") or {}
+    summaries = analysis_report.get("source_summaries", [])
 
-        if summaries:
-            print("\nSource Summaries:")
-            for summary in summaries[:5]:
-                if isinstance(summary, dict):
-                    source_id = summary.get("source_id", "")
-                    prefix = f"[{source_id}] " if source_id else ""
-                    print(
-                        f"- {prefix}{summary.get('source_url', '')}: "
-                        f"{summary.get('summary', '')}"
-                    )
-        else:
-            print("No source summaries available.")
-
-        atomic_facts = analysis_report.get("atomic_facts", [])
-        if atomic_facts:
-            print("\nAtomic Facts:")
-            for fact in atomic_facts[:5]:
-                if isinstance(fact, dict):
-                    print(f"- {fact.get('statement', '')}")
-                    print(f"  Category: {fact.get('category', '')}")
-                    print(f"  Source IDs: {', '.join(fact.get('source_ids', []))}")
-                    print(f"  Confidence: {fact.get('confidence', 'medium')}")
-        else:
-            print("No atomic facts available.")
-
-        contradictions = analysis_report.get("contradictions", [])
-        if contradictions:
-            print("\nContradictions:")
-            for contradiction in contradictions[:5]:
-                if isinstance(contradiction, dict):
-                    print(f"- {contradiction.get('statement', '')}")
-        else:
-            print("\nNo contradictions available.")
-
-        validation = result.get("validation") or {}
-        status = "passed" if result.get("report_validated") else "not passed"
-        print(f"\nValidation: {status}")
-        unsupported = (validation.get("factual") or {}).get("unsupported_claims", [])
-        if unsupported:
-            print(f"Unsupported claims: {len(unsupported)}")
-
-        path = result.get("export_path")
-        if path:
-            print(f"\nReport exported to: {path}")
-        else:
-            print("\nNo report export path available.")
-
+    if summaries:
+        print("\nSource Summaries:")
+        for summary in summaries[:5]:
+            if isinstance(summary, dict):
+                source_id = summary.get("source_id", "")
+                prefix = f"[{source_id}] " if source_id else ""
+                print(
+                    f"- {prefix}{summary.get('source_url', '')}: "
+                    f"{summary.get('summary', '')}"
+                )
     else:
-        print(result)
+        print("No source summaries available.")
+
+    atomic_facts = analysis_report.get("atomic_facts", [])
+    if atomic_facts:
+        print("\nAtomic Facts:")
+        for fact in atomic_facts[:5]:
+            if isinstance(fact, dict):
+                print(f"- {fact.get('statement', '')}")
+                print(f"  Category: {fact.get('category', '')}")
+                print(f"  Source IDs: {', '.join(fact.get('source_ids', []))}")
+                print(f"  Confidence: {fact.get('confidence', 'medium')}")
+    else:
+        print("No atomic facts available.")
+
+    contradictions = analysis_report.get("contradictions", [])
+    if contradictions:
+        print("\nContradictions:")
+        for contradiction in contradictions[:5]:
+            if isinstance(contradiction, dict):
+                print(f"- {contradiction.get('claim', '')}")
+    else:
+        print("\nNo contradictions available.")
+
+    validation = result.get("validation") or {}
+    status = "passed" if result.get("report_validated") else "not passed"
+    print(f"\nValidation: {status}")
+    factual = validation.get("factual") or {}
+    if not result.get("report_validated"):
+        print(
+            factual.get("scope_comment")
+            or factual.get("message")
+            or "Review the report."
+        )
+    unsupported = factual.get("unsupported_claims", [])
+    if unsupported:
+        print(f"Unsupported claims: {len(unsupported)}")
+
+    path = result.get("export_path")
+    if path:
+        print(f"\nReport exported to: {path}")
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

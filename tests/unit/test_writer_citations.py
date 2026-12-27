@@ -1,9 +1,6 @@
-import os
 import unittest
 from typing import Any
 from unittest.mock import patch
-
-os.environ.setdefault("GEMINI_API_KEY", "test-key")
 
 from researchpilot.agents import writer
 from researchpilot.agents.writer import (
@@ -131,7 +128,8 @@ class GenerateReportCitationTests(unittest.TestCase):
         self.assertTrue(result["validation"]["citations"]["valid"])
         self.assertEqual(result["validation"]["used_source_ids"], ["S1"])
         self.assertIsNone(result["validation"]["factual"]["valid"])
-        self.assertTrue(result["validation"]["valid"])
+        self.assertFalse(result["validation"]["valid"])
+        self.assertIn("Unverified report", result["report"])
 
     def test_unknown_source_id_triggers_retry_with_feedback(self) -> None:
         calls: list[dict[str, Any]] = []
@@ -244,6 +242,39 @@ class GenerateReportCitationTests(unittest.TestCase):
             len(result["validation"]["factual"]["unsupported_claims"]),
             1,
         )
+
+    def test_unavailable_validator_never_certifies_report(self):
+        with (
+            patch.object(
+                writer, "_draft_report", return_value=_draft_ids("S1")
+            ) as draft,
+            patch.object(
+                writer,
+                "validate_factual_support",
+                return_value={"valid": None, "scope_alignment": True},
+            ),
+        ):
+            result = writer.generate_report(
+                ANALYSIS, SOURCES, output_format=None, language="fr"
+            )
+        self.assertFalse(result["validation"]["valid"])
+        self.assertIn("Rapport non vérifié", result["report"])
+        draft.assert_called_once()
+
+    def test_single_retry_budget_for_bad_reference_then_unsupported_claim(self):
+        with (
+            patch.object(
+                writer,
+                "_draft_report",
+                side_effect=[_draft_ids("S99"), _draft_ids("S1")],
+            ) as draft,
+            patch.object(
+                writer, "validate_factual_support", return_value={"valid": False}
+            ),
+        ):
+            result = writer.generate_report(ANALYSIS, SOURCES, output_format=None)
+        self.assertFalse(result["validation"]["valid"])
+        self.assertEqual(draft.call_count, 2)
 
     def test_scope_misalignment_invalidates_the_report(self) -> None:
         factual = {

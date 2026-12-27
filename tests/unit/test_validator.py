@@ -1,9 +1,6 @@
-import os
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
-
-os.environ.setdefault("GEMINI_API_KEY", "test-key")
 
 from researchpilot.agents import validator
 from researchpilot.agents.validator import (
@@ -64,8 +61,8 @@ class FactualValidationTests(unittest.TestCase):
 
         with patch.object(
             validator,
-            "structured_llm",
-            SimpleNamespace(invoke=lambda messages: response),
+            "get_structured_model",
+            return_value=SimpleNamespace(invoke=lambda messages: response),
         ):
             result = validate_factual_support(
                 title="T",
@@ -92,8 +89,8 @@ class FactualValidationTests(unittest.TestCase):
 
         with patch.object(
             validator,
-            "structured_llm",
-            SimpleNamespace(invoke=lambda messages: response),
+            "get_structured_model",
+            return_value=SimpleNamespace(invoke=lambda messages: response),
         ):
             result = validate_factual_support(
                 title="T",
@@ -111,8 +108,8 @@ class FactualValidationTests(unittest.TestCase):
 
         with patch.object(
             validator,
-            "structured_llm",
-            SimpleNamespace(invoke=lambda messages: response),
+            "get_structured_model",
+            return_value=SimpleNamespace(invoke=lambda messages: response),
         ):
             result = validate_factual_support(
                 title="T",
@@ -159,8 +156,8 @@ class FactualValidationTests(unittest.TestCase):
 
         with patch.object(
             validator,
-            "structured_llm",
-            SimpleNamespace(invoke=lambda messages: response),
+            "get_structured_model",
+            return_value=SimpleNamespace(invoke=lambda messages: response),
         ):
             result = validate_factual_support(
                 title="Best series",
@@ -173,6 +170,28 @@ class FactualValidationTests(unittest.TestCase):
         self.assertFalse(result["scope_alignment"])
         self.assertIn("ranking", result["scope_comment"])
 
+    def test_uncited_paragraph_among_supported_claims_fails(self):
+        sections = [*SECTIONS, {"paragraphs": [{"text": "Uncited."}]}]
+        response = FactualValidationReport(
+            assessments=[ClaimAssessment(claim_index=0, supported=True)]
+        )
+        with patch.object(validator, "get_structured_model") as model:
+            model.return_value.invoke.return_value = response
+            result = validate_factual_support("T", "I", sections, ANALYSIS, REGISTRY)
+        self.assertFalse(result["valid"])
+        self.assertEqual(result["checked_claims"], 1)
+        self.assertEqual(result["unsupported_claims"][0]["claim_index"], 1)
+
+    def test_evidence_from_another_source_is_insufficient(self):
+        sections = [{"paragraphs": [{"text": "Claim.", "source_ids": ["S2"]}]}]
+        with patch.object(validator, "get_structured_model") as model:
+            result = validate_factual_support(
+                "T", "I", sections, ANALYSIS, [*REGISTRY, {"id": "S2"}]
+            )
+        model.assert_not_called()
+        self.assertFalse(result["valid"])
+        self.assertIn("No evidence", result["unsupported_claims"][0]["reason"])
+
     def test_validator_failure_does_not_crash_pipeline(self) -> None:
         def fail(messages):
             raise RuntimeError("validator unavailable")
@@ -180,10 +199,10 @@ class FactualValidationTests(unittest.TestCase):
         with (
             patch.object(
                 validator,
-                "structured_llm",
-                SimpleNamespace(invoke=fail),
+                "get_structured_model",
+                return_value=SimpleNamespace(invoke=fail),
             ),
-            patch.object(validator.logger, "exception"),
+            patch.object(validator.logger, "warning"),
         ):
             result = validate_factual_support(
                 title="T",
