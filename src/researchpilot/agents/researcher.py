@@ -7,7 +7,6 @@ from langchain_core.messages import (
     ToolMessage,
 )
 from langchain_core.tools import tool
-from langchain_google_genai import ChatGoogleGenerativeAI
 from langgraph.graph import END, START, MessagesState, StateGraph
 from langgraph.prebuilt import ToolNode
 
@@ -16,14 +15,25 @@ from researchpilot.tools.research import (
     filter_sources,
     source_records,
 )
-from researchpilot.utils import get_gemini_api_key
+from researchpilot.utils.config import get_model
 
 tavily_tools = TavilySearchTools()
-gemini_api_key = get_gemini_api_key()
 
 SUPPORTED_LANGUAGES = {
-    "ar", "de", "en", "es", "fr", "it", "ja",
-    "ko", "nl", "pl", "pt", "ru", "tr", "zh",
+    "ar",
+    "de",
+    "en",
+    "es",
+    "fr",
+    "it",
+    "ja",
+    "ko",
+    "nl",
+    "pl",
+    "pt",
+    "ru",
+    "tr",
+    "zh",
 }
 
 
@@ -60,11 +70,9 @@ def extract_page_content(urls: list[str]) -> dict[str, Any]:
     if not urls:
         raise ValueError("At least one URL is required.")
 
-    valid_urls = [
-        url.strip()
-        for url in urls
-        if isinstance(url, str) and url.strip()
-    ][:20]
+    valid_urls = [url.strip() for url in urls if isinstance(url, str) and url.strip()][
+        :20
+    ]
 
     if not valid_urls:
         raise ValueError("At least one non-empty URL is required.")
@@ -110,7 +118,6 @@ research_tools = [
 ]
 
 
-
 SYSTEM_PROMPT = """
 You are the Research Agent of ResearchPilot.
 
@@ -154,15 +161,6 @@ Example final response:
 """
 
 
-llm = ChatGoogleGenerativeAI(
-    model="gemini-3.5-flash-lite",
-    api_key=gemini_api_key,
-)
-
-research_llm = llm.bind_tools(research_tools)
-
-
-
 def researcher_node(state: ResearchState) -> dict[str, Any]:
     """Generate the next research action or the final response."""
 
@@ -171,7 +169,7 @@ def researcher_node(state: ResearchState) -> dict[str, Any]:
         *state["messages"],
     ]
 
-    response = research_llm.invoke(messages)
+    response = get_model().bind_tools(research_tools).invoke(messages)
 
     return {"messages": [response]}
 
@@ -231,6 +229,9 @@ def parse_result_node(state: ResearchState) -> dict[str, str]:
 
         data = json.loads(cleaned)
 
+        if not isinstance(data, dict):
+            raise TypeError("Expected a JSON object.")
+
         language = data.get("language", "")
         summary = data.get("summary", "")
 
@@ -255,14 +256,13 @@ def parse_result_node(state: ResearchState) -> dict[str, str]:
             "summary": summary,
         }
 
-    except (json.JSONDecodeError, TypeError, ValueError):
+    except json.JSONDecodeError, TypeError, ValueError:
         # Fallback if llm does not return valid JSON.
         return {
             "language": "",
             "summary": content.strip()
-            or "La recherche n'a pas produit de réponse exploitable.",
+            or "The search did not produce any usable response.",
         }
-
 
 
 def build_researcher_graph():
@@ -294,7 +294,6 @@ def build_researcher_graph():
 researcher_graph = build_researcher_graph()
 
 
-
 def research_agent(query: str) -> dict[str, Any]:
     """Run research and return summary, language, and normalized sources."""
 
@@ -310,20 +309,7 @@ def research_agent(query: str) -> dict[str, Any]:
         "summary": "",
     }
 
-    try:
-        result = researcher_graph.invoke(
-            initial_state,
-            config={"recursion_limit": 40},
-        )
-
-    except (ConnectionError, TimeoutError) as exc:
-        return {
-            "query": clean_query,
-            "sources": [],
-            "summary": f"Erreur réseau pendant la recherche : {exc}",
-            "language": "",
-        }
-
+    result = researcher_graph.invoke(initial_state, config={"recursion_limit": 40})
     messages = result.get("messages", [])
 
     summary = result.get("summary", "")
@@ -358,16 +344,12 @@ def research_agent(query: str) -> dict[str, Any]:
         if isinstance(message, ToolMessage):
             sources.extend(source_records(message.content))
 
-    # Fallback search if no sources were extracted.
-    if not sources:
-        try:
-            sources = tavily_tools.search(clean_query, 10)
-        except (ConnectionError, TimeoutError):
-            sources = []
+    # Extraction messages alone may contain URLs but no ranked search hits.
+    ranked = filter_sources(sources) or tavily_tools.search(clean_query, 10)
 
     return {
         "query": clean_query,
-        "sources": filter_sources(sources),
+        "sources": ranked[:20],
         "summary": summary.strip(),
         "language": language.strip().lower(),
     }

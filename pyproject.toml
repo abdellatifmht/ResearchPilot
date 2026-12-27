@@ -8,7 +8,6 @@ authors = [
 ]
 requires-python = ">=3.14"
 dependencies = [
-    "dotenv-python>=0.0.1",
     "langchain>=1.4.7",
     "langchain-google-genai>=4.4.2",
     "pyright>=1.1.414",

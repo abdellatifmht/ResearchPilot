@@ -1,9 +1,13 @@
 import ast
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
+from math import isfinite
 from typing import Any
 from urllib.parse import urlparse
 
+from tavily.errors import TimeoutError as TavilyTimeout
+
+from researchpilot.tools.citations import normalize_url
 from researchpilot.utils import CHARACTER_LIMIT, PAGE_CONTENT_LIMIT, get_tavily_client
 
 __all__ = [
@@ -51,20 +55,19 @@ def _freshness_score(published_date: Any) -> float:
         return 0.5
 
     try:
-        published = datetime.fromisoformat(published_date.replace("Z", "+00:00"))
+        published = datetime.fromisoformat(published_date)
     except ValueError:
         return 0.5
 
     if published.tzinfo is None:
-        published = published.replace(tzinfo=timezone.utc)
-    age_days = max((datetime.now(timezone.utc) - published).days, 0)
+        published = published.replace(tzinfo=UTC)
+    age_days = max((datetime.now(UTC) - published).days, 0)
     return max(0.0, 1.0 - (age_days / 3650))
 
 
 def filter_sources(results: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Filter, rank, and normalize raw or already-normalized search results."""
     sources: list[dict[str, Any]] = []
-    seen_urls: set[str] = set()
 
     for result in results:
         url = result.get("url")
@@ -73,15 +76,23 @@ def filter_sources(results: list[dict[str, Any]]) -> list[dict[str, Any]]:
         if (
             not isinstance(url, str)
             or not url
-            or url in seen_urls
+            or not url.strip()
             or not isinstance(title, str)
-            or not title
+            or not title.strip()
             or not isinstance(score, (int, float))
-            or score < MIN_RELEVANCE_SCORE
+            or isinstance(score, bool)
+            or not isfinite(score)
+            or not MIN_RELEVANCE_SCORE <= score <= 1
         ):
             continue
 
-        seen_urls.add(url)
+        url = url.strip()
+        try:
+            parsed = urlparse(url)
+            if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+                continue
+        except ValueError:
+            continue
         published_date = result.get("published_date")
         sources.append(
             {
@@ -90,10 +101,7 @@ def filter_sources(results: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 "excerpt": result.get("content", result.get("excerpt", "")),
                 "relevance_score": score,
                 "freshness_score": _freshness_score(published_date),
-                "reliability_score": result.get(
-                    "reliability_score",
-                    _reliability_score(url),
-                ),
+                "reliability_score": _reliability_score(url),
                 "published_date": published_date,
             }
         )
@@ -106,7 +114,11 @@ def filter_sources(results: list[dict[str, Any]]) -> list[dict[str, Any]]:
         ),
         reverse=True,
     )
-    return sources
+    # Keep the strongest hit across complementary searches.
+    unique: dict[str, dict[str, Any]] = {}
+    for source in sources:
+        unique.setdefault(normalize_url(source["url"]), source)
+    return list(unique.values())
 
 
 def source_records(content: Any) -> list[dict[str, Any]]:
@@ -117,11 +129,11 @@ def source_records(content: Any) -> list[dict[str, Any]]:
             return []
         try:
             return source_records(json.loads(serialized))
-        except (json.JSONDecodeError, TypeError, ValueError):
+        except json.JSONDecodeError, TypeError, ValueError:
             pass
         try:
             return source_records(ast.literal_eval(serialized))
-        except (SyntaxError, ValueError, TypeError):
+        except SyntaxError, ValueError, TypeError:
             return []
 
     if isinstance(content, dict):
@@ -144,16 +156,12 @@ def source_records(content: Any) -> list[dict[str, Any]]:
 class ResearchError(RuntimeError):
     """Raised when a topic cannot be researched."""
 
+
 class TavilySearchTools:
     """A class to perform searches using the Tavily API."""
 
-    def __init__(self):
-        self.client = get_tavily_client()
-
     @staticmethod
-    def _compact_results(
-        results: list[dict[str, Any]]
-    ) -> list[dict[str, Any]]:
+    def _compact_results(results: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """Compact the search results to only include relevant information.
 
         Args:
@@ -166,7 +174,7 @@ class TavilySearchTools:
 
         for result in results:
             item = {
-                key: result.get(key) 
+                key: result.get(key)
                 for key in (
                     "title",
                     "url",
@@ -189,24 +197,33 @@ class TavilySearchTools:
     def web_search(self, query: str, max_results: int = 5) -> list[dict[str, Any]]:
         """Perform a web search using the Tavily API."""
         try:
-            search_results = self.client.search(query, max_results=max_results)
+            search_results = get_tavily_client().search(query, max_results=max_results)
             return self._compact_results(search_results.get("results", []))
 
-        except (ConnectionError, TimeoutError) as e:
+        except (ConnectionError, TimeoutError, TavilyTimeout) as e:
             raise ResearchError(f"Error during web search: {e}")
 
     def search(self, query: str, max_results: int = 5) -> list[dict[str, Any]]:
         """Run complementary searches and return ranked source records."""
         raw_results: list[dict[str, Any]] = []
+        last_error = None
         for optimized_query in _search_queries(query.strip()):
-            raw_results.extend(self.web_search(optimized_query, max_results))
-        return filter_sources(raw_results)[: max_results * 3]
+            try:
+                raw_results.extend(self.web_search(optimized_query, max_results))
+            except ResearchError as exc:
+                last_error = exc
+        ranked = filter_sources(raw_results)
+        if not ranked and last_error:
+            raise last_error
+        return ranked[:max_results]
 
     def extract_page_content(self, urls: list[str]) -> dict[str, Any]:
         """Extract content from a web page using the Tavily API."""
         try:
-            page_contents = self.client.extract(urls[:20])  # Limit to first 20 URLs (recommended by Tavily API)
-            
+            page_contents = get_tavily_client().extract(
+                urls[:20]
+            )  # Limit to first 20 URLs (recommended by Tavily API)
+
             successful_results = []
 
             for page in page_contents.get("results", []):
@@ -216,37 +233,37 @@ class TavilySearchTools:
                 if not url or not content:
                     continue  # Skip if URL or content is missing
 
-                successful_results.append({
-                    "url": url,
-                    "raw_content": content[:PAGE_CONTENT_LIMIT],
-                })
+                successful_results.append(
+                    {
+                        "url": url,
+                        "raw_content": content[:PAGE_CONTENT_LIMIT],
+                    }
+                )
 
             return {
                 "results": successful_results,
                 "failed_results": page_contents.get("failed_results", []),
             }
 
-        except (ConnectionError, TimeoutError) as e:
+        except (ConnectionError, TimeoutError, TavilyTimeout) as e:
             raise ResearchError(f"Error during page content extraction: {e}")
-
 
     def map_website(self, url: str) -> list[dict]:
         """Map websites using the Tavily API."""
         try:
-            mapped_websites = self.client.map(url)
+            mapped_websites = get_tavily_client().map(url)
             return mapped_websites.get("results", [])
 
-        except (ConnectionError, TimeoutError) as e:
+        except (ConnectionError, TimeoutError, TavilyTimeout) as e:
             raise ResearchError(f"Error during website mapping: {e}")
 
         except Exception as e:  # noqa: BLE001
             raise ResearchError(f"Unexpected error during website mapping: {e}")
 
-
     def crawl_website(self, url: str, max_depth: int = 2) -> list[dict]:
         """Crawl a website using the Tavily API."""
         try:
-            crawled_websites = self.client.crawl(url, max_depth)
+            crawled_websites = get_tavily_client().crawl(url, max_depth)
             results = []
             for page in crawled_websites.get("results", []):
                 url = page.get("url")
@@ -258,12 +275,14 @@ class TavilySearchTools:
                 if isinstance(content, str):
                     content = content[:PAGE_CONTENT_LIMIT]
 
-                results.append({
-                    "url": url,
-                    "raw_content": content,
-                })
+                results.append(
+                    {
+                        "url": url,
+                        "raw_content": content,
+                    }
+                )
 
             return results
 
-        except (ConnectionError, TimeoutError) as e:
+        except (ConnectionError, TimeoutError, TavilyTimeout) as e:
             raise ResearchError(f"Error during website crawling: {e}")

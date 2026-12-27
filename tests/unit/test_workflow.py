@@ -1,0 +1,160 @@
+import io
+import os
+import unittest
+from contextlib import redirect_stderr
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import Mock, patch
+
+from langchain_core.messages import AIMessage
+
+from researchpilot import main, run_research_pilot
+from researchpilot.agents import analyst, researcher, validator, writer
+from researchpilot.tools import analysis, research
+from researchpilot.utils import config
+
+URL = "https://example.org/series"
+CLAIM = "La série compte cinq épisodes."
+
+
+class WorkflowTests(unittest.TestCase):
+    def test_cli_missing_keys(self):
+        error = io.StringIO()
+        with (
+            patch.dict(os.environ, {"GEMINI_API_KEY": "", "TAVILY_API_KEY": ""}),
+            redirect_stderr(error),
+        ):
+            self.assertEqual(main(["Test"]), 2)
+        self.assertIn("GEMINI_API_KEY", error.getvalue())
+        self.assertIn("TAVILY_API_KEY", error.getvalue())
+
+    def test_empty_query_is_rejected_before_research(self):
+        with self.assertRaisesRegex(ValueError, "empty"):
+            run_research_pilot("   ")
+
+    def test_research_through_export(self):
+        # Exercise both LangGraph workflows, mocking only the two providers.
+        tavily = Mock()
+        tavily.search.return_value = {
+            "results": [
+                {"url": URL, "score": 0.91, "title": "Series", "content": CLAIM}
+            ]
+        }
+        tavily.extract.return_value = {"results": [{"url": URL, "raw_content": CLAIM}]}
+        model = Mock()
+        model.bind_tools.return_value.invoke.side_effect = [
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "id": "search",
+                        "name": "web_search",
+                        "args": {"query": "Episode count"},
+                    }
+                ],
+            ),
+            AIMessage(content='{"language":"en","summary":"Five episodes."}'),
+        ]
+        analysis_model = Mock()
+        analysis_model.invoke.return_value = analyst.AnalysisReport(
+            source_summaries=[analyst.SourceSummary(source_url=URL, summary=CLAIM)],
+            atomic_facts=[
+                analyst.AtomicFact(
+                    statement=CLAIM, category="Série", source_urls=[URL], evidence=CLAIM
+                )
+            ],
+            contradictions=[],
+        )
+
+        def draft(text: str):
+            return writer.ReportDraft(
+                title="Série",
+                introduction="Présentation",
+                sections=[
+                    writer.ReportSection(
+                        heading="Durée",
+                        paragraphs=[
+                            writer.ReportParagraph(text=text, source_ids=["S1"])
+                        ],
+                    )
+                ],
+                conclusion="Fin",
+            )
+
+        writing_model = Mock()
+        writing_model.invoke.side_effect = [draft("Six épisodes."), draft(CLAIM)]
+        validation_model = Mock()
+        validation_model.invoke.side_effect = [
+            validator.FactualValidationReport(
+                assessments=[
+                    validator.ClaimAssessment(
+                        claim_index=0, supported=ok, reason=reason
+                    )
+                ]
+            )
+            for ok, reason in [(False, "Wrong count"), (True, "Supported")]
+        ]
+        model.with_structured_output.side_effect = {
+            analyst.AnalysisReport: analysis_model,
+            writer.ReportDraft: writing_model,
+            validator.FactualValidationReport: validation_model,
+        }.__getitem__
+        with (
+            TemporaryDirectory() as output,
+            patch.object(researcher, "get_model", return_value=model),
+            patch.object(config, "get_model", return_value=model),
+            patch.object(research, "get_tavily_client", return_value=tavily),
+            patch.object(analysis, "get_tavily_client", return_value=tavily),
+        ):
+            result = run_research_pilot(
+                "Episode count?", language="fr-FR", output_dir=output
+            )
+            self.assertEqual(result["language"], "fr")
+            self.assertTrue(result["report_validated"])
+            self.assertEqual(len(result["sources"]), 1)
+            self.assertEqual(tavily.search.call_count, 3)
+            tavily.extract.assert_called_once_with([URL])
+            self.assertEqual(writing_model.invoke.call_count, 2)
+            self.assertIn(
+                "Wrong count", writing_model.invoke.call_args.args[0][-1].content
+            )
+            self.assertEqual(validation_model.invoke.call_count, 2)
+            path = Path(output) / "research_report.md"
+            self.assertEqual(Path(result["export_path"]), path)
+            report = path.read_text(encoding="utf-8")
+            self.assertEqual(result["report"], report)
+            self.assertIn("cinq épisodes", report)
+            self.assertNotIn("Six épisodes", report)
+            self.assertIn("## Références", report)
+            self.assertIn("[1]", report)
+            self.assertIn(URL, report)
+
+
+class SearchTests(unittest.TestCase):
+    def test_keeps_strongest_url_and_limits_results(self):
+        hits = [
+            {"url": URL + "/#top", "title": "A", "score": 0.45},
+            {"url": URL, "title": "B", "score": 0.85},
+            {"url": "https://example.net", "title": "C", "score": 0.55},
+            {"url": "file:///local", "title": "D", "score": 0.99},
+        ]
+        self.assertEqual(
+            [s["title"] for s in research.filter_sources(hits)], ["B", "C"]
+        )
+        tools = research.TavilySearchTools()
+        with patch.object(
+            tools,
+            "web_search",
+            side_effect=[hits, research.ResearchError("timeout"), []],
+        ):
+            self.assertEqual([s["title"] for s in tools.search("query", 1)], ["B"])
+
+    def test_failed_search_does_not_look_like_empty_results(self):
+        tools = research.TavilySearchTools()
+        with (
+            patch.object(
+                tools, "web_search", side_effect=research.ResearchError("timeout")
+            ),
+            self.assertRaises(research.ResearchError),
+        ):
+            tools.search("query")

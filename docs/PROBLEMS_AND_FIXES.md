@@ -95,9 +95,7 @@ to limit the content sent for each source to the existing
 
 ```python
 content = page["content"]
-sections.append(
-    f"SOURCE URL: {page['url']}\n{content[:PAGE_CONTENT_LIMIT]}"
-)
+sections.append(f"SOURCE URL: {page['url']}\n{content[:PAGE_CONTENT_LIMIT]}")
 ```
 
 This keeps every source URL in the analysis while preventing one very large

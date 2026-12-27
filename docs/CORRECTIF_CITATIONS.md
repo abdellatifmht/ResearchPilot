@@ -89,9 +89,8 @@ Dans `src/researchpilot/agents/writer.py` :
 - Une seule nouvelle tentative est effectuée avec un feedback contenant :
   - les identifiants invalides ;
   - les URL invalides ;
-  - les identifiants et URL autorisés ;
-  - une instruction de correction.
-- Si le second brouillon reste invalide, une `ValueError` est levée.
+  - les identifiants et URL autorisés.
+- Si le second brouillon contient encore des références inconnues, une `ValueError` est levée.
 - `_urls_to_source_ids()` convertit les références URL ou identifiants en
   identifiants du registre, en rejetant toute référence inconnue.
 
@@ -134,8 +133,8 @@ Règles appliquées :
 - une preuve absente ou ambiguë rend l'affirmation non soutenue ;
 - un paragraphe sans identifiant de source est signalé.
 
-Si le validateur lui-même échoue, le pipeline ne plante pas : la validation est
-marquée `None` et l'erreur est journalisée.
+Si le validateur est indisponible, le rapport reste non vérifié. Les rejets
+déjà établis, par exemple une citation manquante, sont conservés.
 
 ## 7. Niveaux de validation
 
@@ -182,53 +181,24 @@ l'état de validation. Un rapport rédigé est donc distinct d'un rapport valid�
 7. La bibliographie est limitée aux sources citées.
 8. Le rapport est rendu, validé puis exporté si demandé.
 
+Le rédacteur dispose d'une seule correction pour l'ensemble du rapport.
+Si les citations sont valides dès le premier essai, il peut utiliser cette
+correction pour une affirmation non étayée ou un titre inadéquat. Le second
+brouillon est à nouveau contrôlé. Un échec de vérification ajoute un
+avertissement au rapport et produit le code de sortie `3`.
+
 ## 10. Tests
 
-Fichiers ajoutés :
-
-- `tests/unit/test_writer_citations.py` ;
-- `tests/unit/test_analyst_sources.py` ;
-- `tests/unit/test_validator.py`.
-
-Scénarios couverts :
-
-- brouillon valide sans retry ;
-- URL inconnue puis correction ;
-- identifiant inconnu puis correction ;
-- échec persistant après retry ;
-- conversion URL → identifiant ;
-- rejet des références inconnues ;
-- bibliographie limitée aux sources citées ;
-- attribution automatique des identifiants dans l'Analyst ;
-- rejet des sources inconnues dans l'Analyst ;
-- affirmation non soutenue ;
-- affirmation sans citation ;
-- désalignement du titre ;
-- panne du validateur sans crash du pipeline.
-
-Commande :
+Les tests incluent un parcours complet avec Gemini et Tavily simulés, du
+premier appel de recherche à la relecture du fichier Markdown exporté.
+Ils fonctionnent sans clé API.
 
 ```sh
-GEMINI_API_KEY=dummy uv run python -m unittest discover -s tests/unit -p 'test*.py' -v
+uv run --locked python -m unittest discover -s tests/unit -v
 ```
 
-Résultat : **23 tests OK**.
+## 11. Limites
 
-## 11. Contrôles qualité
-
-```text
-ruff format --check  → OK
-ruff check           → OK
-pyright              → 0 erreur
-unittest             → 23 tests OK
-```
-
-## 12. Limites
-
-- La validation factuelle utilise les preuves extraites par l'Analyst, pas une
-  relecture complète de chaque page source.
-- Une seule correction est tentée pour les références invalides.
-- La validation factuelle signale les problèmes via `validation.valid`, sans
-  relancer automatiquement le Writer.
-- Un validateur indisponible produit `valid: None` : le rapport n'est pas
-  déclaré vérifié, mais il n'est pas bloqué.
+La validation compare les paragraphes aux preuves extraites par l'analyste.
+Elle ne garantit ni l'exactitude des pages sources ni celle de chaque
+formulation de la synthèse. Les sources originales restent à consulter.

@@ -5,7 +5,7 @@ from typing import Any, Literal, TypedDict
 from langgraph.graph import END, START, StateGraph
 
 from researchpilot.agents.analyst import analysis_agent
-from researchpilot.agents.researcher import research_agent
+from researchpilot.agents.researcher import SUPPORTED_LANGUAGES, research_agent
 from researchpilot.agents.writer import writer_agent
 
 
@@ -13,6 +13,7 @@ class ResearchPilotState(TypedDict):
     query: str
     language: str
     output_format: Literal["markdown", "md"] | None
+    output_dir: str
     research_output: str
     sources: list[dict[str, Any]]
     analysis_report: dict[str, Any]
@@ -27,7 +28,7 @@ def run_researcher(state: ResearchPilotState) -> dict[str, Any]:
         return {
             "research_output": result.get("summary", ""),
             "sources": result.get("sources") or [],
-            "language": result.get("language", state.get("language", "en")),
+            "language": state.get("language") or result.get("language") or "en",
         }
     except Exception as exc:
         raise RuntimeError("Research stage failed.") from exc
@@ -76,6 +77,7 @@ def run_writer(state: ResearchPilotState) -> dict[str, Any]:
             language=state.get("language", "en"),
             user_query=state["query"],
             output_format=state.get("output_format", "markdown"),
+            output_dir=state.get("output_dir", "reports"),
         )
 
         return {"writer_result": result}
@@ -105,17 +107,25 @@ research_pilot_graph = build_graph()
 
 def run_research_pilot(
     query: str,
-    language: str = "en",
+    language: str | None = None,
     output_format: Literal["markdown", "md"] | None = "markdown",
+    output_dir: str = "reports",
 ) -> dict[str, Any]:
     """Run research, analysis, and report generation."""
     if not query or not query.strip():
         raise ValueError("Research query cannot be empty.")
 
+    language = (language or "").strip().lower().split("-")[0]
+    if language and language not in SUPPORTED_LANGUAGES:
+        raise ValueError(f"Unsupported language: {language}")
+    if output_format not in {None, "md", "markdown"}:
+        raise ValueError("Only Markdown export is supported.")
+
     initial_state: ResearchPilotState = {
         "query": query.strip(),
         "language": language,
         "output_format": output_format,
+        "output_dir": output_dir,
         "research_output": "",
         "sources": [],
         "analysis_report": {},
