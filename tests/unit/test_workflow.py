@@ -86,11 +86,12 @@ class WorkflowTests(unittest.TestCase):
         validation_model = Mock()
         validation_model.invoke.side_effect = [
             validator.FactualValidationReport(
+                scope_alignment=True,
                 assessments=[
                     validator.ClaimAssessment(
                         claim_index=0, supported=ok, reason=reason
                     )
-                ]
+                ],
             )
             for ok, reason in [(False, "Wrong count"), (True, "Supported")]
         ]
@@ -114,6 +115,9 @@ class WorkflowTests(unittest.TestCase):
             self.assertEqual(len(result["sources"]), 1)
             self.assertEqual(tavily.search.call_count, 3)
             tavily.extract.assert_called_once_with([URL])
+            self.assertIn(
+                "Episode count?", analysis_model.invoke.call_args.args[0][-1].content
+            )
             self.assertEqual(writing_model.invoke.call_count, 2)
             self.assertIn(
                 "Wrong count", writing_model.invoke.call_args.args[0][-1].content
@@ -148,6 +152,21 @@ class SearchTests(unittest.TestCase):
             side_effect=[hits, research.ResearchError("timeout"), []],
         ):
             self.assertEqual([s["title"] for s in tools.search("query", 1)], ["B"])
+
+    def test_partial_results_survive_dns_failure_and_malformed_hits(self):
+        with patch.object(research, "get_tavily_client") as client:
+            client.return_value.search.side_effect = [
+                OSError("DNS failure"),
+                {
+                    "results": [
+                        None,
+                        {"url": "https://example.org:bad/", "title": "X", "score": 1.0},
+                    ]
+                },
+                {"results": [{"url": URL, "title": "B", "score": 0.7}]},
+            ]
+            results = research.TavilySearchTools().search("question")
+        self.assertEqual([item["url"] for item in results], [URL])
 
     def test_failed_search_does_not_look_like_empty_results(self):
         tools = research.TavilySearchTools()

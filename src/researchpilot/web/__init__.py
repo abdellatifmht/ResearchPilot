@@ -9,8 +9,11 @@ from pathlib import Path
 from threading import Lock
 from typing import Any
 
-from researchpilot.agents.researcher import SUPPORTED_LANGUAGES
+from tavily.errors import InvalidAPIKeyError, UsageLimitExceededError
+from tavily.errors import TimeoutError as TavilyTimeout
+
 from researchpilot.graph import run_research_pilot
+from researchpilot.languages import SUPPORTED_LANGUAGES
 
 ASSETS = {
     "/": ("index.html", "text/html"),
@@ -39,10 +42,35 @@ def report_payload(result: dict[str, Any]) -> dict[str, Any]:
             for source in result["citation_registry"]
             if source["id"] in validation["used_source_ids"]
         ],
+        "language": result["language"],
         "checked": factual["checked_claims"],
+        "aligned": factual.get("scope_alignment"),
+        "citations_ok": validation.get("citations", {}).get("valid"),
+        "structure_ok": validation.get("structure", {}).get("valid"),
+        "reasons": [item.get("reason", "") for item in factual["unsupported_claims"]],
         "unsupported": [item["text"] for item in factual["unsupported_claims"]],
         "scope": factual.get("scope_comment") or "",
     }
+
+
+def failure_message(exc: Exception, stage: str) -> str:
+    """Explain a failure without sending credentials or provider errors to the client."""
+    for _ in range(8):
+        if not isinstance(exc.__cause__, Exception):
+            break
+        exc = exc.__cause__
+    code = getattr(exc, "code", None)
+    if isinstance(exc, UsageLimitExceededError) or code == 429:
+        return "Limite d’utilisation atteinte. Vérifiez vos quotas Gemini et Tavily avant de réessayer."
+    if isinstance(exc, InvalidAPIKeyError) or code in (401, 403):
+        return "Accès refusé. Vérifiez les clés API et leurs autorisations."
+    if isinstance(exc, (TavilyTimeout, OSError)):
+        return "Service inaccessible ou délai dépassé. Vérifiez votre connexion et réessayez."
+    return {
+        "researcher": "La recherche n’a pas abouti. Vérifiez vos accès et précisez votre question.",
+        "analyst": "L’analyse des sources a échoué. Essayez une question plus ciblée ou d’autres sources.",
+        "writer": "La rédaction du rapport a échoué. Vérifiez les quotas et réessayez.",
+    }.get(stage, "Recherche interrompue. Vérifiez vos accès et réessayez.")
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -130,21 +158,26 @@ class Handler(BaseHTTPRequestHandler):
             self._headers("application/json", 409)
             self._send(error="Une recherche est déjà en cours. Réessayez après sa fin.")
             return
+        stage = ""
+
+        def progress(name: str) -> None:
+            nonlocal stage
+            stage = name
+            self._send(stage=name)
+
         try:
             self._headers("application/x-ndjson")
             result = run_research_pilot(
                 query.strip(),
                 language=language,
                 output_format=None,
-                on_stage=lambda stage: self._send(stage=stage),
+                on_stage=progress,
             )
             self._send(result=report_payload(result))
         except BrokenPipeError, ConnectionResetError:
             return
-        except Exception:  # noqa: BLE001 - do not expose provider exceptions or credentials
-            self._send(
-                error="Recherche interrompue. Vérifiez vos accès, vos quotas et la disponibilité des sources."
-            )
+        except Exception as exc:  # noqa: BLE001 - sanitize upstream errors
+            self._send(error=failure_message(exc, stage))
         finally:
             busy.release()
 

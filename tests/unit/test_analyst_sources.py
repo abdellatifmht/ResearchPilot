@@ -103,6 +103,14 @@ class AnalystSourceIdTests(unittest.TestCase):
         ):
             analyze_sources(SOURCES, language="en")
 
+    def test_mismatched_summary_id_is_not_silently_reassigned(self):
+        report = _report()
+        report.source_summaries[0].source_id = "S99"
+        with self.assertRaisesRegex(ValueError, "Conflicting"):
+            analyst._normalize_report_sources(
+                report, analyst.build_source_registry(SOURCES)
+            )
+
     def test_unread_source_is_rejected_even_if_in_search_results(self):
         other = "https://example.com/b"
         with (

@@ -108,6 +108,7 @@ async function status() {
     missing = null;
   }
   const ready = missing?.length === 0;
+  $("instructions").hidden = ready;
   $("status").classList.toggle("ready", ready);
   $("status").querySelector("b").textContent = !missing
     ? "Hors ligne"
@@ -133,7 +134,19 @@ $("clear").onclick = () => dialog("confirm");
 
 let recent = [];
 try {
-  recent = JSON.parse(sessionStorage.getItem("reports") || "[]");
+  const saved = JSON.parse(sessionStorage.getItem("reports") || "[]");
+  if (Array.isArray(saved)) {
+    recent = saved
+      .filter(
+        (entry) =>
+          typeof entry?.query === "string" &&
+          typeof entry.report === "string" &&
+          Array.isArray(entry.sources) &&
+          entry.sources.every((source) => typeof source?.url === "string") &&
+          Array.isArray(entry.unsupported),
+      )
+      .slice(0, 10);
+  }
 } catch {
   /* Private browsing. */
 }
@@ -148,7 +161,8 @@ function historyList() {
     $("history").append(button);
   }
   try {
-    sessionStorage.setItem("reports", JSON.stringify(recent));
+    if (!recent.length) sessionStorage.removeItem("reports");
+    else sessionStorage.setItem("reports", JSON.stringify(recent));
   } catch {
     /* Memory only. */
   }
@@ -161,6 +175,7 @@ $("erase").onclick = () => {
 };
 
 function view(id) {
+  $("preview").disabled = id === "progress";
   for (const page of ["home", "progress", "result"]) $(page).hidden = page !== id;
   for (const button of $("sidebar").querySelectorAll("button:not(#settings)"))
     button.disabled = id === "progress";
@@ -201,6 +216,70 @@ function sourceLink(source) {
   }
   return el("p", title);
 }
+function renderChecks(item) {
+  const panel = $("validation");
+  panel.replaceChildren(el("h2", $("verdict").textContent));
+  if (item.example) {
+    panel.append(el("p", "Ce rapport montre la mise en page. Aucun agent n’a vérifié son contenu."));
+    return;
+  }
+
+  const count = item.checked;
+  panel.append(
+    el(
+      "p",
+      count === 1
+        ? "1 paragraphe a été évalué à partir des preuves extraites."
+        : count + " paragraphes ont été évalués à partir des preuves extraites.",
+    ),
+  );
+
+  // Older session entries only stored a free-form, sometimes English, comment.
+  // Only a successful overall verdict implies alignment for those entries.
+  const aligned = item.aligned ?? (item.validated ? true : null);
+  if (aligned === true) {
+    panel.append(
+      el("p", "Le titre et l’introduction correspondent aux sujets traités dans le rapport."),
+    );
+  } else if (aligned === false) {
+    panel.append(
+      el("blockquote", "Le titre ou l’introduction ne reflète pas fidèlement le contenu du rapport."),
+    );
+  } else {
+    panel.append(el("p", "La cohérence du titre et de l’introduction n’a pas pu être confirmée."));
+  }
+  if (item.citations_ok === false)
+    panel.append(
+      el("blockquote", "Certaines références du texte sont introuvables dans la bibliographie."),
+    );
+  if (item.structure_ok === false)
+    panel.append(el("blockquote", "Le rapport ne contient pas toutes les sections attendues."));
+
+  if (item.unsupported.length) panel.append(el("h2", "Affirmations à vérifier"));
+  item.unsupported.forEach((claim, index) => {
+    const quote = el("blockquote", claim);
+    quote.dir = "auto";
+    panel.append(quote);
+    if (item.reasons?.[index]) {
+      const reason = el("p", item.reasons[index]);
+      reason.dir = "auto";
+      panel.append(reason);
+    }
+  });
+  if (!item.validated && !item.unsupported.length)
+    panel.append(el("p", "Les contrôles n’ont pas tous abouti. Consultez les sources originales."));
+
+  if (item.scope && item.language) {
+    const details = el("details", "");
+    const comment = el("p", item.scope);
+    comment.lang = item.language;
+    comment.dir = "auto";
+    details.open = item.language === "fr";
+    details.append(el("summary", "Commentaire du validateur"), comment);
+    panel.append(details);
+  }
+}
+
 function showResult(item) {
   view("result");
   tab("report");
@@ -211,11 +290,13 @@ function showResult(item) {
       : "Rapport à vérifier";
   $("verdict").classList.toggle("warning", !item.validated && !item.example);
   $("report").replaceChildren();
+  $("report").lang = item.language || "fr";
+  $("report").dir = item.language === "ar" ? "rtl" : "auto";
   for (const line of item.report.split(/\r?\n/)) {
     if (!line.trim()) continue;
     const match = line.match(/^\[(\d+)\]\s/);
     const source = match && item.sources.find((s) => s.reference === Number(match[1]));
-    if (source) {
+    if (source && line.endsWith(source.url)) {
       $("report").append(sourceLink(source));
       continue;
     }
@@ -230,23 +311,7 @@ function showResult(item) {
   }
   $("sources").replaceChildren(...item.sources.map(sourceLink));
   if (!item.sources.length) $("sources").append(el("p", "Aucune source citée."));
-  $("validation").replaceChildren(el("h2", $("verdict").textContent));
-  if (item.example) {
-    $("validation").append(
-      el("p", "Ce rapport montre la mise en page. Aucun agent n’a vérifié son contenu."),
-    );
-  } else {
-    $("validation").append(
-      el("p", "Paragraphes évalués à partir des preuves extraites : " + item.checked),
-    );
-    if (item.scope) $("validation").append(el("p", item.scope));
-    if (item.unsupported.length) $("validation").append(el("h2", "Affirmations à vérifier"));
-    for (const claim of item.unsupported) $("validation").append(el("blockquote", claim));
-    if (!item.validated && !item.unsupported.length)
-      $("validation").append(
-        el("p", "Les contrôles n’ont pas tous abouti. Consultez les sources originales."),
-      );
-  }
+  renderChecks(item);
   $("download").onclick = () => {
     const link = el("a", "");
     link.href = URL.createObjectURL(new Blob([item.report], { type: "text/markdown;charset=utf-8" }));
@@ -291,12 +356,17 @@ $("query").onkeydown = (e) => {
 };
 $("search").onsubmit = async (e) => {
   e.preventDefault();
+  if (!$("progress").hidden) return;
   const query = $("query").value.trim();
   $("error").hidden = true;
   if (!query) {
     $("query").value = "";
     $("query").reportValidity();
     return;
+  }
+  if (missing?.length) {
+    await status();
+    if ($("home").hidden) return;
   }
   if (missing?.length) {
     dialog("config");

@@ -26,6 +26,10 @@ The French interface lets you pick a report language, follow the agents,
 review citations and validation issues, and download Markdown. Open
 **Rapport d’exemple** to explore the interface without API keys.
 
+The verification summary stays in French. The validator writes its detailed
+feedback in the report language. Older history entries show a French summary
+based on their saved verdict without sending the report back to Gemini.
+
 The server listens on the loopback interface and runs one search at a time.
 Keep it on a trusted personal machine. Live queries use your Gemini and Tavily
 accounts. The browser keeps the ten most recent reports in session storage

@@ -3,15 +3,20 @@ import re
 from typing import Any, Literal
 
 from langchain_core.messages import HumanMessage, SystemMessage
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from researchpilot.agents.validator import validate_factual_support
+from researchpilot.languages import LANGUAGES, normalize_language
 from researchpilot.tools.citations import build_source_registry
 from researchpilot.tools.write import ReportWritingTools
 from researchpilot.utils.config import get_structured_model
 
 
-class ReportParagraph(BaseModel):
+class _DraftModel(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+
+class ReportParagraph(_DraftModel):
     """A report paragraph and the source ids supporting it."""
 
     text: str = Field(min_length=1)
@@ -25,14 +30,14 @@ class ReportParagraph(BaseModel):
     )
 
 
-class ReportSection(BaseModel):
+class ReportSection(_DraftModel):
     """A thematic section in the report."""
 
     heading: str = Field(min_length=1)
     paragraphs: list[ReportParagraph] = Field(min_length=1)
 
 
-class ReportDraft(BaseModel):
+class ReportDraft(_DraftModel):
     """Structured draft returned by the language model."""
 
     title: str = Field(min_length=1)
@@ -44,7 +49,7 @@ class ReportDraft(BaseModel):
 WRITER_PROMPT = """
 You are the Writer Agent of ResearchPilot.
 
-Produce a complete, detailed research report, not an executive summary. Use only
+Answer the research question directly. Respect the requested scope and length. Use only
 the supplied analysis and source metadata. The input contains atomic facts with
 evidence, findings grouped by thematic category, source summaries, and any
 detected contradictions.
@@ -59,6 +64,7 @@ STRICT SOURCE RULES:
   (for example S1, S2, S3).
 - Never invent, modify, or reconstruct a source id or URL.
 - Every id must correspond to a source in available_sources.
+- Never write inline citation markers in prose. The renderer adds them.
 - Prefer source_ids. Do not output full URLs unless an id is unavailable.
 - Do not cite URLs found in your pretrained knowledge or in unrelated context.
 - If the supplied sources do not support a claim, qualify the claim or omit it.
@@ -75,10 +81,9 @@ TITLE AND SCOPE RULES:
 Requirements:
 - Write in the requested output language.
 - Do not invent facts, quotations, sources, dates, or URLs.
-- Cover every atomic fact at least once. Do not omit facts to make the report
-  shorter.
+- Include relevant findings only. Keep short answers concise when requested.
 - Create one thematic section per category in organized_findings. Merge only
-  closely related categories, and preserve every distinct theme.
+  closely related categories, and skip unrelated themes.
 - Develop each fact into readable prose, preferably in its own paragraph or in
   a small cluster of closely related facts. State the finding, use the evidence
   or context to explain it, and explain its significance. Do not compress
@@ -89,38 +94,16 @@ Requirements:
 - If contradictions exist, discuss each one in a dedicated section and explain
   the competing positions without declaring a false winner.
 - Keep the introduction focused on the research question, scope, and themes.
-  It should be one or two substantial paragraphs.
+  Keep it short for narrow questions.
 - Write a conclusion that synthesizes the main findings, limitations, and
   practical implications without adding new facts.
 - For each factual paragraph, include the source id(s) supporting it.
 - Do not add citations merely to use every available source. Cite only sources
   that support the paragraph.
-- Aim for the target length in coverage_requirements when the evidence supports
-  it. Never pad, repeat, or add generic filler.
+- Never pad, repeat, or add generic filler.
 - Do not present translated evidence as a verbatim quotation; paraphrase it.
 - Return only the structured report.
 """
-
-
-def _language_name(language: str) -> str:
-    """Convert common language codes to readable language names."""
-    names = {
-        "fr": "French",
-        "en": "English",
-        "ar": "Arabic",
-        "es": "Spanish",
-        "de": "German",
-        "it": "Italian",
-        "pt": "Portuguese",
-        "nl": "Dutch",
-        "ru": "Russian",
-        "zh": "Chinese",
-        "ja": "Japanese",
-        "ko": "Korean",
-        "tr": "Turkish",
-    }
-    code = (language or "en").strip().lower().split("-")[0]
-    return names.get(code, code)
 
 
 def _analysis_payload(analysis: dict[str, Any] | BaseModel) -> dict[str, Any]:
@@ -194,7 +177,7 @@ def _draft_report(
     """Ask the LLM for a structured report draft."""
     active_registry = registry or build_source_registry(sources)
     request = {
-        "requested_language": _language_name(language),
+        "requested_language": LANGUAGES[normalize_language(language)].name,
         "language_code": language,
         "research_question": user_query or analysis.get("research_question", ""),
         "analysis": analysis,
@@ -341,16 +324,15 @@ def generate_report(
     output_dir: str = "reports",
 ) -> dict[str, Any]:
     """Draft, format, validate, and optionally export the research report."""
-    language = language.strip().lower() if isinstance(language, str) else "en"
-    language = language or "en"
+    language = normalize_language(language)
 
     if not sources:
         raise ValueError("At least one source is required to write a cited report.")
 
     if output_format is not None and output_format not in {"markdown", "md"}:
         raise ValueError("output_format must be 'markdown' or 'md'.")
-    if output_format and filename and not filename.lower().endswith(".md"):
-        raise ValueError("A Markdown filename must end with '.md'.")
+    if output_format and filename:
+        ReportWritingTools.validate_filename(filename, ".md")
 
     analysis_data = _analysis_payload(analysis)
     available_urls = _source_urls(sources)
@@ -398,6 +380,7 @@ def generate_report(
                     + ", ".join(invalid_ids or invalid_urls)
                 )
             feedback = {
+                "previous_draft": draft.model_dump(),
                 "invalid_source_ids": invalid_ids,
                 "invalid_urls": invalid_urls,
                 "allowed_source_ids": sorted(available_ids),
@@ -407,6 +390,7 @@ def generate_report(
 
         sections = _urls_to_source_ids(_draft_to_sections(draft), registry)
         factual_validation = validate_factual_support(
+            question=user_query or analysis_data.get("research_question"),
             title=draft.title,
             introduction=draft.introduction,
             sections=sections,
@@ -422,6 +406,7 @@ def generate_report(
         feedback = {
             "previous_draft": draft.model_dump(),
             "unsupported_claims": factual_validation.get("unsupported_claims", []),
+            "scope_alignment": factual_validation.get("scope_alignment"),
             "scope_comment": factual_validation.get("scope_comment", ""),
         }
 
@@ -473,11 +458,7 @@ def generate_report(
     }
 
     if not result["validation"]["valid"]:
-        warning = (
-            "Rapport non vérifié. Vérifiez les affirmations et les sources."
-            if language.startswith("fr")
-            else "Unverified report. Review the claims and sources."
-        )
+        warning = LANGUAGES[language].warning
         result["report"] = f"> **{warning}**\n\n{report}"
 
     if output_format is not None:

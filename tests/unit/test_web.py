@@ -72,6 +72,19 @@ class InterfaceTests(unittest.TestCase):
                 self.assertEqual(self.request(data=data)[0], 400)
             run.assert_not_called()
 
+    def test_network_error_preserves_stage_context_without_exposing_secrets(self):
+        def fail(*args, **kwargs):
+            kwargs["on_stage"]("analyst")
+            raise RuntimeError("private") from TimeoutError("credentials")
+
+        with patch.object(web, "run_research_pilot", side_effect=fail):
+            _, body = self.request(data={"query": "test"})
+        stage, failure = [json.loads(line) for line in body.splitlines()]
+        self.assertEqual(stage["stage"], "analyst")
+        self.assertIn("délai", failure["error"])
+        self.assertNotIn("private", body)
+        self.assertNotIn("credentials", body)
+
     def test_busy_server_and_provider_error(self):
         with web.busy:
             self.assertEqual(self.request(data={"query": "test"})[0], 409)
@@ -98,7 +111,11 @@ class InterfaceTests(unittest.TestCase):
                 "used_source_ids": ["S1"],
                 "factual": {
                     "checked_claims": 1,
-                    "unsupported_claims": [{"text": "À revoir"}],
+                    "unsupported_claims": [
+                        {"text": "À revoir", "reason": "Preuve insuffisante."}
+                    ],
+                    "scope_alignment": False,
+                    "scope_comment": "Le titre est trop large.",
                 },
             },
         }
@@ -124,5 +141,9 @@ class InterfaceTests(unittest.TestCase):
         self.assertEqual(result["report"], "# Rapport")
         self.assertFalse(result["validated"])
         self.assertEqual(result["unsupported"], ["À revoir"])
+        self.assertEqual(result["language"], "fr")
+        self.assertFalse(result["aligned"])
+        self.assertEqual(result["scope"], "Le titre est trop large.")
+        self.assertEqual(result["reasons"], ["Preuve insuffisante."])
         self.assertEqual(len(result["sources"]), 1)
         self.assertEqual(result["sources"][0]["url"], source["url"])

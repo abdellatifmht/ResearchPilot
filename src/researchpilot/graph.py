@@ -6,8 +6,9 @@ from typing import Any, Literal, TypedDict
 from langgraph.graph import END, START, StateGraph
 
 from researchpilot.agents.analyst import analysis_agent
-from researchpilot.agents.researcher import SUPPORTED_LANGUAGES, research_agent
+from researchpilot.agents.researcher import research_agent
 from researchpilot.agents.writer import writer_agent
+from researchpilot.languages import SUPPORTED_LANGUAGES
 
 
 class ResearchPilotState(TypedDict):
@@ -47,6 +48,7 @@ def run_analysis(state: ResearchPilotState) -> dict[str, Any]:
     try:
         result = analysis_agent(
             sources,
+            user_query=state["query"],
             language=state.get("language", "en"),
         )
 
@@ -118,7 +120,7 @@ def run_research_pilot(
     if not query or not query.strip():
         raise ValueError("Research query cannot be empty.")
 
-    language = (language or "").strip().lower().split("-")[0]
+    language = (language or "").strip().lower().replace("_", "-").split("-")[0]
     if language and language not in SUPPORTED_LANGUAGES:
         raise ValueError(f"Unsupported language: {language}")
     if output_format not in {None, "md", "markdown"}:

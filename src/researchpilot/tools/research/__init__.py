@@ -1,7 +1,6 @@
 import ast
 import json
 from datetime import UTC, datetime
-from math import isfinite
 from typing import Any
 from urllib.parse import urlparse
 
@@ -70,18 +69,18 @@ def filter_sources(results: list[dict[str, Any]]) -> list[dict[str, Any]]:
     sources: list[dict[str, Any]] = []
 
     for result in results:
+        if not isinstance(result, dict):
+            continue
         url = result.get("url")
         title = result.get("title")
         score = result.get("score", result.get("relevance_score", 0))
         if (
             not isinstance(url, str)
-            or not url
             or not url.strip()
             or not isinstance(title, str)
             or not title.strip()
             or not isinstance(score, (int, float))
             or isinstance(score, bool)
-            or not isfinite(score)
             or not MIN_RELEVANCE_SCORE <= score <= 1
         ):
             continue
@@ -89,7 +88,13 @@ def filter_sources(results: list[dict[str, Any]]) -> list[dict[str, Any]]:
         url = url.strip()
         try:
             parsed = urlparse(url)
-            if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+            if (
+                parsed.scheme not in {"http", "https"}
+                or not parsed.hostname
+                or parsed.username is not None
+                or parsed.port == 0
+                or any(char.isspace() for char in url)
+            ):
                 continue
         except ValueError:
             continue
@@ -173,6 +178,8 @@ class TavilySearchTools:
         compacted = []
 
         for result in results:
+            if not isinstance(result, dict):
+                continue
             item = {
                 key: result.get(key)
                 for key in (
@@ -198,10 +205,10 @@ class TavilySearchTools:
         """Perform a web search using the Tavily API."""
         try:
             search_results = get_tavily_client().search(query, max_results=max_results)
-            return self._compact_results(search_results.get("results", []))
+            return self._compact_results(search_results.get("results") or [])
 
-        except (ConnectionError, TimeoutError, TavilyTimeout) as e:
-            raise ResearchError(f"Error during web search: {e}")
+        except (OSError, TavilyTimeout) as e:
+            raise ResearchError("Error during web search.") from e
 
     def search(self, query: str, max_results: int = 5) -> list[dict[str, Any]]:
         """Run complementary searches and return ranked source records."""
@@ -245,8 +252,8 @@ class TavilySearchTools:
                 "failed_results": page_contents.get("failed_results", []),
             }
 
-        except (ConnectionError, TimeoutError, TavilyTimeout) as e:
-            raise ResearchError(f"Error during page content extraction: {e}")
+        except (OSError, TavilyTimeout) as e:
+            raise ResearchError("Error during page content extraction.") from e
 
     def map_website(self, url: str) -> list[dict]:
         """Map websites using the Tavily API."""
@@ -254,11 +261,8 @@ class TavilySearchTools:
             mapped_websites = get_tavily_client().map(url)
             return mapped_websites.get("results", [])
 
-        except (ConnectionError, TimeoutError, TavilyTimeout) as e:
-            raise ResearchError(f"Error during website mapping: {e}")
-
-        except Exception as e:  # noqa: BLE001
-            raise ResearchError(f"Unexpected error during website mapping: {e}")
+        except (OSError, TavilyTimeout) as e:
+            raise ResearchError("Error during website mapping.") from e
 
     def crawl_website(self, url: str, max_depth: int = 2) -> list[dict]:
         """Crawl a website using the Tavily API."""
@@ -284,5 +288,5 @@ class TavilySearchTools:
 
             return results
 
-        except (ConnectionError, TimeoutError, TavilyTimeout) as e:
-            raise ResearchError(f"Error during website crawling: {e}")
+        except (OSError, TavilyTimeout) as e:
+            raise ResearchError("Error during website crawling.") from e

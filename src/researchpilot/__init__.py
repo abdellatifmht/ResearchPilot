@@ -3,8 +3,8 @@ import os
 import sys
 from typing import Any
 
-from .agents.researcher import SUPPORTED_LANGUAGES
 from .graph import run_research_pilot
+from .languages import SUPPORTED_LANGUAGES
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -112,11 +112,18 @@ def _print_result(result: dict[str, Any]) -> None:
     print(f"\nValidation: {status}")
     factual = validation.get("factual") or {}
     if not result.get("report_validated"):
-        print(
-            factual.get("scope_comment")
-            or factual.get("message")
-            or "Review the report."
-        )
+        if (validation.get("citations") or {}).get("valid") is False:
+            print("Some citations do not match the bibliography.")
+        if (validation.get("structure") or {}).get("valid") is False:
+            print("Required report sections are missing.")
+        if factual.get("valid") is not True:
+            print(factual.get("message") or "Review the report.")
+        if factual.get("scope_alignment") is False:
+            print(
+                factual.get("scope_comment") or "The scope does not match the report."
+            )
+        elif factual.get("scope_alignment") is None:
+            print("The scope check could not be completed.")
     unsupported = factual.get("unsupported_claims", [])
     if unsupported:
         print(f"Unsupported claims: {len(unsupported)}")
