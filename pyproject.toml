@@ -17,6 +17,7 @@ dependencies = [
 ]
 
 [project.scripts]
+researchpilot-web = "researchpilot.web:main"
 researchpilot = "researchpilot:main"
 
 [build-system]

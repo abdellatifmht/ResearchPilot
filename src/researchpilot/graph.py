@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any, Literal, TypedDict
 
 from langgraph.graph import END, START, StateGraph
@@ -110,6 +111,8 @@ def run_research_pilot(
     language: str | None = None,
     output_format: Literal["markdown", "md"] | None = "markdown",
     output_dir: str = "reports",
+    *,
+    on_stage: Callable[[str], None] | None = None,
 ) -> dict[str, Any]:
     """Run research, analysis, and report generation."""
     if not query or not query.strip():
@@ -132,7 +135,19 @@ def run_research_pilot(
         "writer_result": {},
     }
 
-    result = research_pilot_graph.invoke(initial_state)
+    result: dict[str, Any]
+    if on_stage is None:
+        result = research_pilot_graph.invoke(initial_state)
+    else:
+        on_stage("researcher")
+        result = dict(initial_state)
+        for stage in research_pilot_graph.stream(initial_state, stream_mode="updates"):
+            for node, changes in stage.items():
+                result.update(changes)
+                if node == "researcher":
+                    on_stage("analyst")
+                elif node == "analyst":
+                    on_stage("writer")
 
     writer_result = result["writer_result"]
     validation = writer_result.get("validation", {})
