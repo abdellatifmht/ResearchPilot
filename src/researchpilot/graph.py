@@ -1,12 +1,14 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any, Literal, TypedDict
 
 from langgraph.graph import END, START, StateGraph
 
 from researchpilot.agents.analyst import analysis_agent
-from researchpilot.agents.researcher import SUPPORTED_LANGUAGES, research_agent
+from researchpilot.agents.researcher import research_agent
 from researchpilot.agents.writer import writer_agent
+from researchpilot.languages import SUPPORTED_LANGUAGES
 
 
 class ResearchPilotState(TypedDict):
@@ -46,6 +48,7 @@ def run_analysis(state: ResearchPilotState) -> dict[str, Any]:
     try:
         result = analysis_agent(
             sources,
+            user_query=state["query"],
             language=state.get("language", "en"),
         )
 
@@ -110,12 +113,14 @@ def run_research_pilot(
     language: str | None = None,
     output_format: Literal["markdown", "md"] | None = "markdown",
     output_dir: str = "reports",
+    *,
+    on_stage: Callable[[str], None] | None = None,
 ) -> dict[str, Any]:
     """Run research, analysis, and report generation."""
     if not query or not query.strip():
         raise ValueError("Research query cannot be empty.")
 
-    language = (language or "").strip().lower().split("-")[0]
+    language = (language or "").strip().lower().replace("_", "-").split("-")[0]
     if language and language not in SUPPORTED_LANGUAGES:
         raise ValueError(f"Unsupported language: {language}")
     if output_format not in {None, "md", "markdown"}:
@@ -132,7 +137,19 @@ def run_research_pilot(
         "writer_result": {},
     }
 
-    result = research_pilot_graph.invoke(initial_state)
+    result: dict[str, Any]
+    if on_stage is None:
+        result = research_pilot_graph.invoke(initial_state)
+    else:
+        on_stage("researcher")
+        result = dict(initial_state)
+        for stage in research_pilot_graph.stream(initial_state, stream_mode="updates"):
+            for node, changes in stage.items():
+                result.update(changes)
+                if node == "researcher":
+                    on_stage("analyst")
+                elif node == "analyst":
+                    on_stage("writer")
 
     writer_result = result["writer_result"]
     validation = writer_result.get("validation", {})

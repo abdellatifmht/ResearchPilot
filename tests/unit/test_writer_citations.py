@@ -10,6 +10,8 @@ from researchpilot.agents.writer import (
     _find_unsupported_urls,
     _urls_to_source_ids,
 )
+from researchpilot.languages import LANGUAGES
+from researchpilot.tools.write import ReportWritingTools
 
 SOURCES = [{"id": "S1", "url": "https://example.com/a", "title": "A"}]
 ANALYSIS = {"research_question": "Q", "atomic_facts": []}
@@ -46,6 +48,65 @@ def _draft_ids(*source_ids: str) -> ReportDraft:
 
 
 class GenerateReportCitationTests(unittest.TestCase):
+    def test_uses_localized_headings_and_warning_for_each_language(self):
+        for language, labels in LANGUAGES.items():
+            with (
+                self.subTest(language=language),
+                patch.object(writer, "_draft_report", return_value=_draft_ids("S1")),
+            ):
+                result = writer.generate_report(
+                    ANALYSIS, SOURCES, language=language, output_format=None
+                )
+                for label in [
+                    labels.introduction,
+                    labels.conclusion,
+                    labels.references,
+                ]:
+                    self.assertIn(f"## {label}\n", result["report"])
+                self.assertIn(labels.warning, result["report"])
+                self.assertTrue(result["validation"]["structure"]["valid"])
+
+    def test_unknown_citation_at_start_of_a_paragraph_is_not_a_reference_line(self):
+        report = "# Titre\n\n[98] Affirmation\n\n## Références\n\n[1] Source"
+        result = ReportWritingTools(language="fr").validate_citations(
+            report, [{"reference": 1}]
+        )
+        self.assertFalse(result["valid"])
+        self.assertEqual(result["unknown_references"], [98])
+        self.assertEqual(result["unused_references"], [1])
+
+    def test_bibliography_uses_the_actual_report_language(self):
+        report = "# Title\r\n\r\nBody [1].\r\n## References\r\n[1] Source\r\n[2] Unused"
+        result = ReportWritingTools(language="fr").validate_citations(
+            report, [{"reference": 1}, {"reference": 2}]
+        )
+        self.assertEqual(result["citation_count"], 1)
+        self.assertEqual(result["unused_references"], [2])
+
+    def test_empty_paragraph_cannot_be_hidden_from_the_validator(self):
+        with self.assertRaises(ValueError):
+            ReportParagraph(text="   ", source_ids=["S1"])
+
+    def test_reject_bad_paths_before_invoking_the_model(self):
+        with (
+            patch.object(writer, "_draft_report") as model,
+            self.assertRaises(ValueError),
+        ):
+            writer.generate_report(ANALYSIS, SOURCES, filename="../report.md")
+        model.assert_not_called()
+
+    def test_missing_scope_assessment_leaves_report_unverified(self):
+        with (
+            patch.object(writer, "_draft_report", return_value=_draft_ids("S1")),
+            patch.object(
+                writer,
+                "validate_factual_support",
+                return_value={"valid": True, "scope_alignment": None},
+            ),
+        ):
+            result = writer.generate_report(ANALYSIS, SOURCES, output_format=None)
+        self.assertFalse(result["validation"]["valid"])
+
     def test_valid_draft_does_not_retry(self) -> None:
         with patch.object(
             writer,

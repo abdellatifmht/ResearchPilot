@@ -1,3 +1,4 @@
+import json
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -36,6 +37,62 @@ SECTIONS = [
 
 
 class FactualValidationTests(unittest.TestCase):
+    def test_language_is_enforced_for_every_model_explanation(self):
+        with patch.object(validator, "get_structured_model") as model:
+            model.return_value.invoke.return_value = {
+                "assessments": [
+                    {
+                        "claim_index": 0,
+                        "supported": False,
+                        "reason": "Chiffre non confirmé.",
+                    }
+                ],
+                "scope_alignment": False,
+                "scope_comment": "Le titre est trop général.",
+            }
+            result = validate_factual_support(
+                "Titre",
+                "Texte",
+                SECTIONS,
+                ANALYSIS,
+                REGISTRY,
+                "fr-CA",
+                question="Combien ?",
+            )
+        system, request = model.return_value.invoke.call_args.args[0]
+        self.assertIn("scope_comment and every reason in French", system.content)
+        self.assertEqual(json.loads(request.content)["language"], "fr")
+        self.assertEqual(json.loads(request.content)["question"], "Combien ?")
+        self.assertIn("à vérifier", result["message"])
+        self.assertEqual(result["scope_comment"], "Le titre est trop général.")
+        self.assertEqual(
+            result["unsupported_claims"][0]["reason"], "Chiffre non confirmé."
+        )
+
+    def test_french_fallback_survives_provider_outage(self):
+        with (
+            patch.object(
+                validator, "get_structured_model", side_effect=TimeoutError("secret")
+            ),
+            self.assertLogs(validator.logger, level="WARNING"),
+        ):
+            result = validate_factual_support(
+                "Titre", "Texte", SECTIONS, ANALYSIS, REGISTRY, "fr"
+            )
+        self.assertIsNone(result["valid"])
+        self.assertIn("vérification", result["message"])
+        self.assertNotIn("secret", result["message"])
+
+    def test_scope_is_unknown_when_not_assessed(self):
+        with patch.object(validator, "get_structured_model") as model:
+            model.return_value.invoke.return_value = {
+                "assessments": [{"claim_index": 0, "supported": True}]
+            }
+            result = validate_factual_support(
+                "Title", "Text", SECTIONS, ANALYSIS, REGISTRY
+            )
+        self.assertIsNone(result["scope_alignment"])
+
     def test_missing_evidence_skips_validation(self) -> None:
         result = validate_factual_support(
             title="T",

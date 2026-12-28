@@ -14,6 +14,30 @@ uv sync --locked
 uv run --locked researchpilot --help
 ```
 
+## Local web interface
+
+Run `uv run --locked researchpilot-web` and open [ResearchPilot](http://127.0.0.1:8765)
+in your browser. Use `--port 8766` if the default port is busy. Stop the server
+with Ctrl+C.
+
+![ResearchPilot web interface in French](docs/interface.png)
+
+The French interface lets you pick a report language, follow the agents,
+review citations and validation issues, and download Markdown. Open
+**Rapport d’exemple** to explore the interface without API keys.
+
+The verification summary stays in French. The validator writes its detailed
+feedback in the report language. Older history entries show a French summary
+based on their saved verdict without sending the report back to Gemini.
+
+The server listens on the loopback interface and runs one search at a time.
+Keep it on a trusted personal machine. Live queries use your Gemini and Tavily
+accounts. The browser keeps the ten most recent reports in session storage
+for the current tab. Download a report to keep it. Web requests do not write
+to the CLI report directory.
+
+## Live research and CLI
+
 For live research, copy `.env.example` to `.env` and set `GEMINI_API_KEY`
 and `TAVILY_API_KEY`, or export both variables in your shell. Set
 `GEMINI_MODEL` to override the default model. Choose a Gemini model that

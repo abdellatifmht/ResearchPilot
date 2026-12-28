@@ -10,6 +10,7 @@ from langchain_core.tools import tool
 from langgraph.graph import END, START, MessagesState, StateGraph
 from langgraph.prebuilt import ToolNode
 
+from researchpilot.languages import SUPPORTED_LANGUAGES
 from researchpilot.tools.research import (
     TavilySearchTools,
     filter_sources,
@@ -18,23 +19,6 @@ from researchpilot.tools.research import (
 from researchpilot.utils.config import get_model
 
 tavily_tools = TavilySearchTools()
-
-SUPPORTED_LANGUAGES = {
-    "ar",
-    "de",
-    "en",
-    "es",
-    "fr",
-    "it",
-    "ja",
-    "ko",
-    "nl",
-    "pl",
-    "pt",
-    "ru",
-    "tr",
-    "zh",
-}
 
 
 class ResearchState(MessagesState):

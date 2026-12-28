@@ -19,6 +19,7 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
+from researchpilot.languages import LANGUAGES, normalize_language
 from researchpilot.tools.citations import build_source_registry, normalize_url
 
 __all__ = ["ReportWritingTools"]
@@ -26,14 +27,10 @@ __all__ = ["ReportWritingTools"]
 
 CITATION_PATTERN = re.compile(r"\[(\d+)\]")
 HEADING_PATTERN = re.compile(r"^#{1,6}\s+(.+?)\s*$", re.MULTILINE)
-REFERENCE_LINE_PATTERN = re.compile(r"^\s*\[\d+\]\s+.*$", re.MULTILINE)
 
 _LABELS = {
     "fr": {
         "title": "Rapport de recherche",
-        "introduction": "Introduction",
-        "conclusion": "Conclusion",
-        "references": "Références",
         "section": "Section",
         "no_content": "_Aucun contenu fourni._",
         "no_source": "_Aucune source fournie._",
@@ -41,9 +38,6 @@ _LABELS = {
     },
     "en": {
         "title": "Research Report",
-        "introduction": "Introduction",
-        "conclusion": "Conclusion",
-        "references": "References",
         "section": "Section",
         "no_content": "_No content provided._",
         "no_source": "_No source provided._",
@@ -310,7 +304,14 @@ class ReportWritingTools:
         unused_references reflects sources never cited in the report body. This
         does not verify that a source actually supports the adjacent claim.
         """
-        body = REFERENCE_LINE_PATTERN.sub("", report)
+        # The renderer accepts a language override independent of self.language.
+        lines = report.splitlines()
+        headings = {f"## {labels.references}" for labels in LANGUAGES.values()}
+        for index in range(len(lines) - 1, -1, -1):
+            if lines[index].strip() in headings:
+                lines = lines[:index]
+                break
+        body = "\n".join(lines)
         matches = CITATION_PATTERN.findall(body)
         used_numbers = sorted({int(number) for number in matches})
         known_numbers = {
@@ -550,7 +551,7 @@ class ReportWritingTools:
         selected = output_format.strip().lower().lstrip(".")
         destination_dir = output_dir or self.output_dir
 
-        if selected == "markdown":
+        if selected in {"md", "markdown"}:
             return self.export_markdown(
                 report,
                 filename or "research_report.md",
@@ -569,7 +570,7 @@ class ReportWritingTools:
         if not report.strip():
             raise ValueError("report cannot be empty")
 
-        safe_name = self._safe_filename(filename, ".md")
+        safe_name = self.validate_filename(filename, ".md")
         base = Path(output_dir).expanduser().resolve()
         base.mkdir(parents=True, exist_ok=True)
         destination = (base / safe_name).resolve()
@@ -581,7 +582,7 @@ class ReportWritingTools:
         return destination
 
     @staticmethod
-    def _safe_filename(filename: str, suffix: str) -> str:
+    def validate_filename(filename: str, suffix: str) -> str:
         """Reject paths and wrong extensions for generated files."""
         name = Path(filename).name
         if name != filename or Path(name).suffix.lower() != suffix:
@@ -591,4 +592,11 @@ class ReportWritingTools:
     @staticmethod
     def _labels(language: str) -> dict[str, str]:
         """Return localized report labels, falling back to English."""
-        return _LABELS["fr" if language.strip().lower().startswith("fr") else "en"]
+        code = normalize_language(language)
+        labels = LANGUAGES[code]
+        return {
+            **_LABELS.get(code, _LABELS["en"]),
+            "introduction": labels.introduction,
+            "conclusion": labels.conclusion,
+            "references": labels.references,
+        }

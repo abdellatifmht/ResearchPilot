@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>ResearchPilot · Espace de recherche</title>
+    <link rel="stylesheet" href="/style.css" />
+    <script defer src="/app.js"></script>
+  </head>
+  <body>
+    <button id="shade" aria-label="Fermer le menu" hidden></button>
+    <aside id="sidebar" aria-label="Recherches">
+      <div class="brand"><i data-icon="plane"></i>ResearchPilot</div>
+      <button id="new"><i data-icon="plus"></i>Nouvelle recherche</button>
+      <button id="example"><i data-icon="book"></i>Rapport d’exemple</button>
+      <div class="overline">
+        Historique
+        <button id="clear" hidden title="Effacer l’historique" aria-label="Effacer l’historique">
+          <i data-icon="trash"></i>
+        </button>
+      </div>
+      <div id="history"></div>
+      <div class="bottom">
+        <button id="settings"><i data-icon="gear"></i>Configuration</button>
+      </div>
+    </aside>
+    <div class="workspace">
+      <header>
+        <button id="menu" aria-label="Afficher ou masquer le menu" aria-controls="sidebar">
+          <i data-icon="panel"></i>
+        </button>
+        <span class="crumb">Espace de recherche</span>
+        <button id="status"><span></span><b>Connexion…</b></button>
+        <button id="guide" aria-label="Guide d’utilisation" title="Guide d’utilisation">
+          <i data-icon="help"></i>
+        </button>
+      </header>
+      <main>
+        <section id="home">
+          <div class="hero">
+            <h1>Que souhaitez-vous<br /><em>explorer ?</em></h1>
+          </div>
+          <form id="search">
+            <textarea
+              id="query"
+              required
+              maxlength="2000"
+              aria-label="Question de recherche"
+              placeholder="Posez une question ou décrivez votre sujet de recherche…"
+            ></textarea>
+            <div class="tools">
+              <label
+                ><i data-icon="globe"></i
+                ><select id="language" aria-label="Langue du rapport">
+                  <option value="fr">Français</option>
+                  <option value="">Automatique</option>
+                  <option value="en">Anglais</option>
+                  <option value="ar">Arabe</option>
+                  <option value="de">Allemand</option>
+                  <option value="zh">Chinois</option>
+                  <option value="ko">Coréen</option>
+                  <option value="es">Espagnol</option>
+                  <option value="it">Italien</option>
+                  <option value="ja">Japonais</option>
+                  <option value="nl">Néerlandais</option>
+                  <option value="pl">Polonais</option>
+                  <option value="pt">Portugais</option>
+                  <option value="ru">Russe</option>
+                  <option value="tr">Turc</option></select
+                ><i data-icon="down"></i
+              ></label>
+              <button class="primary" type="submit">Lancer la recherche<i data-icon="arrow"></i></button>
+            </div>
+          </form>
+          <p role="alert" id="error" hidden></p>
+          <div class="ideas-title">
+            <h2>Pistes de recherche</h2>
+            <button id="shuffle"><i data-icon="refresh"></i>Autres idées</button>
+          </div>
+          <div id="ideas"></div>
+        </section>
+        <section id="progress" hidden aria-live="polite">
+          <div class="loader"></div>
+          <h1>Recherche en cours</h1>
+          <p></p>
+          <ol>
+            <li>Collecte des sources</li>
+            <li>Analyse des données</li>
+            <li>Rédaction et vérification</li>
+          </ol>
+        </section>
+        <section id="result" hidden>
+          <div class="actions">
+            <button id="back"><i data-icon="back"></i>Retour</button>
+            <button id="copy"><i data-icon="copy"></i>Copier</button>
+            <button class="primary" id="download"><i data-icon="download"></i>Télécharger .md</button>
+          </div>
+          <div id="verdict"></div>
+          <nav aria-label="Détails du rapport">
+            <button data-pane="report">Rapport</button>
+            <button data-pane="sources">Sources</button>
+            <button data-pane="validation">Vérification</button>
+          </nav>
+          <article id="report" dir="auto"></article>
+          <article id="sources" hidden></article>
+          <article id="validation" hidden></article>
+        </section>
+      </main>
+    </div>
+    <dialog id="dialog">
+      <form method="dialog">
+        <button aria-label="Fermer" autofocus><i data-icon="close"></i></button>
+      </form>
+      <div id="config" hidden>
+        <h2>Configuration</h2>
+        <p>
+          ResearchPilot utilise Gemini pour l’analyse et la rédaction, et Tavily pour la recherche web.
+        </p>
+        <div id="keys"></div>
+        <div id="instructions">
+          <p>
+            Dans le dossier du projet, copiez <code>.env.example</code> vers <code>.env</code>,
+            renseignez les clés manquantes puis redémarrez le serveur.
+          </p>
+          <code>uv run researchpilot-web</code>
+        </div>
+        <p>
+          Vous pouvez consulter un rapport d’exemple sans clé. Votre question restera dans le formulaire.
+        </p>
+        <button id="preview" class="primary">Voir l’exemple<i data-icon="arrow"></i></button>
+      </div>
+      <div id="help" hidden>
+        <h2>Guide d’utilisation</h2>
+        <p>
+          Précisez le sujet, la période et les points à comparer. Choisissez la langue du rapport puis
+          lancez la recherche avec le bouton ou Ctrl + Entrée.
+        </p>
+        <p>
+          Votre question est transmise à Gemini et à Tavily. Les appels utilisent vos quotas. Gardez cet
+          onglet ouvert pendant la recherche.
+        </p>
+        <p>
+          Les onglets Sources et Vérification permettent de retrouver les références et les affirmations
+          à relire. Vérifiez les pages originales avant de vous fier au rapport.
+        </p>
+        <p>
+          L’historique conserve les dix derniers rapports dans cet onglet. Téléchargez les fichiers
+          Markdown avant de le fermer.
+        </p>
+      </div>
+      <div id="confirm" hidden>
+        <h2>Effacer l’historique ?</h2>
+        <p>
+          Les rapports de cet onglet seront supprimés. Les fichiers téléchargés resteront sur votre
+          appareil.
+        </p>
+        <button id="erase" class="primary">Effacer l’historique</button>
+      </div>
+    </dialog>
+  </body>
+</html>
