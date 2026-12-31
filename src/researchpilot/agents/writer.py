@@ -16,6 +16,7 @@ from researchpilot.tools.citations import (
 )
 from researchpilot.tools.write import ReportWritingTools
 from researchpilot.utils.config import get_structured_model
+from researchpilot.utils.resilience import call_api
 
 WRITER_PROMPT = """
 You are the Writer Agent of ResearchPilot.
@@ -110,7 +111,8 @@ def _draft_report(
         ],
     }
 
-    response = get_structured_model(ReportDraft).invoke(
+    response = call_api(
+        get_structured_model(ReportDraft).invoke,
         [
             SystemMessage(content=WRITER_PROMPT),
             HumanMessage(
@@ -120,7 +122,7 @@ def _draft_report(
                     default=str,
                 )
             ),
-        ]
+        ],
     )
     return ReportDraft.model_validate(response)
 

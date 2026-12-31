@@ -58,7 +58,9 @@ class AnalystSourceIdTests(unittest.TestCase):
             patch.object(
                 analyst,
                 "get_structured_model",
-                return_value=SimpleNamespace(invoke=lambda messages: _report()),
+                return_value=SimpleNamespace(
+                    invoke=lambda messages, *, timeout: _report()
+                ),
             ),
         ):
             result = analyze_sources(SOURCES, language="en")
@@ -79,7 +81,9 @@ class AnalystSourceIdTests(unittest.TestCase):
             patch.object(
                 analyst,
                 "get_structured_model",
-                return_value=SimpleNamespace(invoke=lambda messages: report),
+                return_value=SimpleNamespace(
+                    invoke=lambda messages, *, timeout: report
+                ),
             ),
         ):
             result = analyze_sources(SOURCES, language="en")
@@ -102,7 +106,9 @@ class AnalystSourceIdTests(unittest.TestCase):
             patch.object(
                 analyst,
                 "get_structured_model",
-                return_value=SimpleNamespace(invoke=lambda messages: report),
+                return_value=SimpleNamespace(
+                    invoke=lambda messages, *, timeout: report
+                ),
             ),
             self.assertRaisesRegex(ValueError, "invalid or unsourced"),
         ):

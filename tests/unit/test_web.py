@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 from researchpilot import web
 from researchpilot.agents import graph
+from researchpilot.utils.resilience import DeadlineExceeded
 
 
 class InterfaceTests(unittest.TestCase):
@@ -86,6 +87,12 @@ class InterfaceTests(unittest.TestCase):
         self.assertNotIn("private", body)
         self.assertNotIn("credentials", body)
 
+    def test_deadline_releases_web_lock(self):
+        with patch.object(web, "run_research_pilot", side_effect=DeadlineExceeded()):
+            _, body = self.request(data={"query": "test"})
+        self.assertIn("Délai global", json.loads(body)["error"])
+        self.assertFalse(web.busy.locked())
+
     def test_busy_server_and_provider_error(self):
         with web.busy:
             self.assertEqual(self.request(data={"query": "test"})[0], 409)
@@ -121,6 +128,7 @@ class InterfaceTests(unittest.TestCase):
             },
         }
         with (
+            patch.object(graph, "run_isolated", graph._execute_graph),
             patch.object(
                 graph,
                 "research_agent",

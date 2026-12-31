@@ -14,6 +14,7 @@ from researchpilot.tools.validation import (
     unavailable_result,
 )
 from researchpilot.utils.config import get_structured_model
+from researchpilot.utils.resilience import call_api, failure_kind
 
 logger = logging.getLogger(__name__)
 
@@ -84,7 +85,8 @@ def validate_factual_support(
     }
 
     try:
-        response = get_structured_model(FactualValidationReport).invoke(
+        response = call_api(
+            get_structured_model(FactualValidationReport).invoke,
             [
                 SystemMessage(
                     content=VALIDATOR_PROMPT.format(language=LANGUAGES[language].name)
@@ -96,10 +98,12 @@ def validate_factual_support(
                         default=str,
                     )
                 ),
-            ]
+            ],
         )
         report = FactualValidationReport.model_validate(response)
-    except Exception:  # noqa: BLE001 - provider failures leave the report unverified
+    except Exception as exc:
+        if failure_kind(exc) in {"deadline", "quota", "auth"}:
+            raise
         logger.warning("Factual validation could not be completed.")
         return unavailable_result(language, rejected, failed=True)
 

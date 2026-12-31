@@ -5,6 +5,7 @@ from typing import Any
 
 from .agents.graph import run_research_pilot
 from .languages import SUPPORTED_LANGUAGES
+from .utils.resilience import DeadlineExceeded
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -51,6 +52,12 @@ def main(argv: list[str] | None = None) -> int:
         )
     except EOFError, KeyboardInterrupt:
         return 130
+    except DeadlineExceeded:
+        print(
+            "ResearchPilot: global time limit exceeded or insufficient for another attempt.",
+            file=sys.stderr,
+        )
+        return 1
     except (ValueError, RuntimeError) as exc:
         print(f"ResearchPilot: {exc}", file=sys.stderr)
         return 1

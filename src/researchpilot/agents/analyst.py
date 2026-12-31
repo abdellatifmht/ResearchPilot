@@ -8,6 +8,7 @@ from researchpilot.languages import LANGUAGES, normalize_language
 from researchpilot.schemas import AnalysisReport
 from researchpilot.tools.analysis import normalize_report_sources, prepare_sources
 from researchpilot.utils.config import get_structured_model
+from researchpilot.utils.resilience import call_api
 
 ANALYSIS_PROMPT = """
 You are the Analysis Agent of ResearchPilot.
@@ -58,7 +59,8 @@ def analyze_sources(
     requested_language = LANGUAGES[normalize_language(language)].name
     prompt = ANALYSIS_PROMPT.format(language=requested_language)
 
-    response = get_structured_model(AnalysisReport).invoke(
+    response = call_api(
+        get_structured_model(AnalysisReport).invoke,
         [
             SystemMessage(content=prompt),
             HumanMessage(
@@ -70,7 +72,7 @@ def analyze_sources(
                     f"{formatted_content}"
                 )
             ),
-        ]
+        ],
     )
 
     return normalize_report_sources(AnalysisReport.model_validate(response), registry)
