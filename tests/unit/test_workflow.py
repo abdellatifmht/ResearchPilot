@@ -4,14 +4,15 @@ import unittest
 from contextlib import redirect_stderr
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import Mock, patch
+from unittest.mock import ANY, Mock, patch
 
 from langchain_core.messages import AIMessage
 
 from researchpilot import main, run_research_pilot, schemas
-from researchpilot.agents import researcher
+from researchpilot.agents import graph, researcher
 from researchpilot.tools import research
 from researchpilot.utils import config
+from researchpilot.utils.resilience import DeadlineExceeded
 
 URL = "https://example.org/series"
 CLAIM = "La série compte cinq épisodes."
@@ -27,6 +28,20 @@ class WorkflowTests(unittest.TestCase):
             self.assertEqual(main(["Test"]), 2)
         self.assertIn("GEMINI_API_KEY", error.getvalue())
         self.assertIn("TAVILY_API_KEY", error.getvalue())
+
+    def test_cli_global_timeout(self):
+        error = io.StringIO()
+        with (
+            patch.dict(
+                os.environ, {"GEMINI_API_KEY": "dummy", "TAVILY_API_KEY": "dummy"}
+            ),
+            patch(
+                "researchpilot.cli.run_research_pilot", side_effect=DeadlineExceeded()
+            ),
+            redirect_stderr(error),
+        ):
+            self.assertEqual(main(["test"]), 1)
+        self.assertIn("global time limit", error.getvalue())
 
     def test_empty_query_is_rejected_before_research(self):
         with self.assertRaisesRegex(ValueError, "empty"):
@@ -66,6 +81,11 @@ class WorkflowTests(unittest.TestCase):
             contradictions=[],
         )
 
+        analysis_model.invoke.side_effect = [
+            TimeoutError(),
+            analysis_model.invoke.return_value,
+        ]
+
         def draft(text: str):
             return schemas.ReportDraft(
                 title="Série",
@@ -99,6 +119,9 @@ class WorkflowTests(unittest.TestCase):
             schemas.FactualValidationReport: validation_model,
         }.__getitem__
         with (
+            patch.object(graph, "run_isolated", graph._execute_graph),
+            patch("researchpilot.utils.resilience.time.sleep") as pause,
+            patch.dict(os.environ, {"RESEARCHPILOT_MAX_ATTEMPTS": "3"}),
             TemporaryDirectory() as output,
             patch.object(researcher, "get_model", return_value=model),
             patch.object(config, "get_model", return_value=model),
@@ -110,8 +133,10 @@ class WorkflowTests(unittest.TestCase):
             self.assertEqual(result["language"], "fr")
             self.assertTrue(result["report_validated"])
             self.assertEqual(len(result["sources"]), 1)
+            pause.assert_called_once_with(2)
+            self.assertEqual(analysis_model.invoke.call_count, 2)
             self.assertEqual(tavily.search.call_count, 3)
-            tavily.extract.assert_called_once_with([URL])
+            tavily.extract.assert_called_once_with([URL], timeout=ANY)
             self.assertIn(
                 "Episode count?", analysis_model.invoke.call_args.args[0][-1].content
             )

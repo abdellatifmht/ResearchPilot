@@ -904,20 +904,24 @@ name = "researchpilot"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
+    { name = "httpx" },
     { name = "langchain" },
     { name = "langchain-google-genai" },
     { name = "pyright" },
     { name = "python-dotenv" },
+    { name = "requests" },
     { name = "ruff" },
     { name = "tavily-python" },
 ]
 
 [package.metadata]
 requires-dist = [
+    { name = "httpx", specifier = ">=0.28.1" },
     { name = "langchain", specifier = ">=1.4.7" },
     { name = "langchain-google-genai", specifier = ">=4.4.2" },
     { name = "pyright", specifier = ">=1.1.414" },
     { name = "python-dotenv", specifier = ">=1.2.4" },
+    { name = "requests", specifier = ">=2.32" },
     { name = "ruff", specifier = ">=0.17.2" },
     { name = "tavily-python", specifier = ">=0.8.5" },
 ]

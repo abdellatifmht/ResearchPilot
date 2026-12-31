@@ -10,6 +10,7 @@ from tavily.errors import TimeoutError as TavilyTimeout
 from researchpilot.languages import SUPPORTED_LANGUAGES
 from researchpilot.tools.citations import normalize_url
 from researchpilot.utils import CHARACTER_LIMIT, PAGE_CONTENT_LIMIT, get_tavily_client
+from researchpilot.utils.resilience import call_api, failure_kind
 
 __all__ = [
     "TavilySearchTools",
@@ -227,10 +228,14 @@ class TavilySearchTools:
     def web_search(self, query: str, max_results: int = 5) -> list[dict[str, Any]]:
         """Perform a web search using the Tavily API."""
         try:
-            search_results = get_tavily_client().search(query, max_results=max_results)
+            search_results = call_api(
+                get_tavily_client().search, query, max_results=max_results
+            )
             return self._compact_results(search_results.get("results") or [])
 
         except (OSError, TavilyTimeout) as e:
+            if failure_kind(e) in {"rate", "quota", "auth"}:
+                raise
             raise ResearchError("Error during web search.") from e
 
     def search(self, query: str, max_results: int = 5) -> list[dict[str, Any]]:
@@ -257,7 +262,7 @@ class TavilySearchTools:
         if not valid_urls:
             raise ValueError("At least one non-empty URL is required.")
         try:
-            page_contents = get_tavily_client().extract(valid_urls[:20])
+            page_contents = call_api(get_tavily_client().extract, valid_urls[:20])
 
             return {
                 "results": _readable_pages(page_contents),
@@ -272,7 +277,7 @@ class TavilySearchTools:
         if not url.strip():
             raise ValueError("Website URL cannot be empty.")
         try:
-            mapped_websites = get_tavily_client().map(url.strip())
+            mapped_websites = call_api(get_tavily_client().map, url.strip())
             return mapped_websites.get("results", [])
 
         except (OSError, TavilyTimeout) as e:
@@ -285,7 +290,9 @@ class TavilySearchTools:
         if not 1 <= max_depth <= 5:
             raise ValueError("max_depth must be between 1 and 5.")
         try:
-            crawled_websites = get_tavily_client().crawl(url.strip(), max_depth)
+            crawled_websites = call_api(
+                get_tavily_client().crawl, url.strip(), max_depth
+            )
             return _readable_pages(crawled_websites)
         except (OSError, TavilyTimeout) as e:
             raise ResearchError("Error during website crawling.") from e

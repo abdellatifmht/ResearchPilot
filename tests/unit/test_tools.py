@@ -1,7 +1,7 @@
 """Contracts between the agent graphs and the reusable tools."""
 
 import unittest
-from unittest.mock import patch
+from unittest.mock import ANY, patch
 
 from researchpilot.schemas import ClaimAssessment, FactualValidationReport
 from researchpilot.tools import research
@@ -32,13 +32,13 @@ class ResearchToolTests(unittest.TestCase):
         self.client.extract.return_value = {"results": [None, {}, page]}
         pages = self.tools["extract_page_content"].invoke({"urls": [" ", url, url]})
         self.assertEqual(pages["results"], [page])
-        self.client.extract.assert_called_once_with([url])
+        self.client.extract.assert_called_once_with([url], timeout=ANY)
         self.client.map.return_value = {"results": [url]}
         self.assertEqual(self.tools["map_website"].invoke({"url": url}), [url])
-        self.client.map.assert_called_once_with(url)
+        self.client.map.assert_called_once_with(url, timeout=ANY)
         self.client.crawl.return_value = {"results": [page, None]}
         self.assertEqual(self.tools["crawl_website"].invoke({"url": url}), [page])
-        self.client.crawl.assert_called_once_with(url, 2)
+        self.client.crawl.assert_called_once_with(url, 2, timeout=ANY)
 
     def test_reject_invalid_tool_inputs_before_provider_calls(self):
         for name, args in [

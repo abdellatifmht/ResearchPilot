@@ -9,6 +9,7 @@ from researchpilot.schemas import (
     ClaimAssessment,
     FactualValidationReport,
 )
+from researchpilot.utils.resilience import DeadlineExceeded
 
 REGISTRY = [{"id": "S1", "url": "https://example.com/a", "title": "A"}]
 ANALYSIS = {
@@ -119,7 +120,7 @@ class FactualValidationTests(unittest.TestCase):
         with patch.object(
             validator,
             "get_structured_model",
-            return_value=SimpleNamespace(invoke=lambda messages: response),
+            return_value=SimpleNamespace(invoke=lambda messages, *, timeout: response),
         ):
             result = validate_factual_support(
                 title="T",
@@ -147,7 +148,7 @@ class FactualValidationTests(unittest.TestCase):
         with patch.object(
             validator,
             "get_structured_model",
-            return_value=SimpleNamespace(invoke=lambda messages: response),
+            return_value=SimpleNamespace(invoke=lambda messages, *, timeout: response),
         ):
             result = validate_factual_support(
                 title="T",
@@ -166,7 +167,7 @@ class FactualValidationTests(unittest.TestCase):
         with patch.object(
             validator,
             "get_structured_model",
-            return_value=SimpleNamespace(invoke=lambda messages: response),
+            return_value=SimpleNamespace(invoke=lambda messages, *, timeout: response),
         ):
             result = validate_factual_support(
                 title="T",
@@ -214,7 +215,7 @@ class FactualValidationTests(unittest.TestCase):
         with patch.object(
             validator,
             "get_structured_model",
-            return_value=SimpleNamespace(invoke=lambda messages: response),
+            return_value=SimpleNamespace(invoke=lambda messages, *, timeout: response),
         ):
             result = validate_factual_support(
                 title="Best series",
@@ -249,8 +250,15 @@ class FactualValidationTests(unittest.TestCase):
         self.assertFalse(result["valid"])
         self.assertIn("No evidence", result["unsupported_claims"][0]["reason"])
 
+    def test_global_timeout_is_not_treated_as_a_missing_review(self):
+        with patch.object(validator, "get_structured_model") as model:
+            model.return_value.invoke.side_effect = DeadlineExceeded()
+            with self.assertRaises(DeadlineExceeded):
+                validate_factual_support("T", "I", SECTIONS, ANALYSIS, REGISTRY)
+            model.return_value.invoke.assert_called_once()
+
     def test_validator_failure_does_not_crash_pipeline(self) -> None:
-        def fail(messages):
+        def fail(messages, *, timeout):
             raise RuntimeError("validator unavailable")
 
         with (

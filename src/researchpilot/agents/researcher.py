@@ -14,6 +14,7 @@ from researchpilot.tools.research import (
     tavily_tools,
 )
 from researchpilot.utils.config import get_model
+from researchpilot.utils.resilience import call_api
 
 SYSTEM_PROMPT = """
 You are the Research Agent of ResearchPilot.
@@ -66,7 +67,7 @@ def researcher_node(state: MessagesState) -> dict[str, Any]:
         *state["messages"],
     ]
 
-    response = get_model().bind_tools(research_tools).invoke(messages)
+    response = call_api(get_model().bind_tools(research_tools).invoke, messages)
 
     return {"messages": [response]}
 

@@ -57,6 +57,24 @@ the language detected by the researcher. The default destination is
 `reports/research_report.md`. A later run in the same directory replaces this
 file. Use a separate directory for each report you want to keep.
 
+## Time limits and retries
+
+Each research run uses a dedicated worker. The web interface, CLI and
+`run_research_pilot()` share the following settings. Set them in the environment
+or in `.env` and restart the local web server to apply changes.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `RESEARCHPILOT_GLOBAL_TIMEOUT` | 180 | Seconds for the whole agent workflow, including worker startup and retry waits |
+| `RESEARCHPILOT_API_TIMEOUT` | 30 | Timeout in seconds passed to each provider, capped by the remaining time |
+| `RESEARCHPILOT_MAX_ATTEMPTS` | 3 | Total attempts per provider call including the first one |
+
+Use whole seconds from 1 to 86400 and 1 to 10 attempts. Set attempts to 1
+to disable retries. Temporary errors trigger delays of 2 and 4 seconds
+by default. A longer provider delay takes precedence. If there is too
+little time to wait, the workflow stops immediately. The parent writes
+Markdown only after the worker returns successfully.
+
 ## Reading the result
 
 1. The researcher ranks web results and keeps up to 20 distinct sources.

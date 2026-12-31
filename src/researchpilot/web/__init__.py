@@ -9,11 +9,10 @@ from pathlib import Path
 from threading import Lock
 from typing import Any
 
-from tavily.errors import InvalidAPIKeyError, UsageLimitExceededError
-from tavily.errors import TimeoutError as TavilyTimeout
-
 from researchpilot.agents.graph import run_research_pilot
+from researchpilot.agents.runner import ResearchFailure
 from researchpilot.languages import SUPPORTED_LANGUAGES
+from researchpilot.utils.resilience import failure_kind
 
 ASSETS = {
     "/": ("index.html", "text/html"),
@@ -55,17 +54,17 @@ def report_payload(result: dict[str, Any]) -> dict[str, Any]:
 
 def failure_message(exc: Exception, stage: str) -> str:
     """Explain a failure without sending credentials or provider errors to the client."""
-    for _ in range(8):
-        if not isinstance(exc.__cause__, Exception):
-            break
-        exc = exc.__cause__
-    code = getattr(exc, "code", None)
-    if isinstance(exc, UsageLimitExceededError) or code == 429:
-        return "Limite d’utilisation atteinte. Vérifiez vos quotas Gemini et Tavily avant de réessayer."
-    if isinstance(exc, InvalidAPIKeyError) or code in (401, 403):
-        return "Accès refusé. Vérifiez les clés API et leurs autorisations."
-    if isinstance(exc, (TavilyTimeout, OSError)):
-        return "Service inaccessible ou délai dépassé. Vérifiez votre connexion et réessayez."
+    kind = exc.kind if isinstance(exc, ResearchFailure) else failure_kind(exc)
+    messages = {
+        "deadline": "Délai global dépassé ou insuffisant pour réessayer. Précisez votre question et relancez la recherche.",
+        "rate": "Trop de requêtes. Réessayez dans quelques instants.",
+        "quota": "Limite d’utilisation atteinte. Vérifiez vos quotas Gemini et Tavily avant de réessayer.",
+        "auth": "Accès refusé. Vérifiez les clés API et leurs autorisations.",
+        "network": "Service inaccessible ou délai dépassé. Vérifiez votre connexion et réessayez.",
+        "temporary": "Service temporairement indisponible. Réessayez plus tard.",
+    }
+    if kind in messages:
+        return messages[kind]
     return {
         "researcher": "La recherche n’a pas abouti. Vérifiez vos accès et précisez votre question.",
         "analyst": "L’analyse des sources a échoué. Essayez une question plus ciblée ou d’autres sources.",

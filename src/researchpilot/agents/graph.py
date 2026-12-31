@@ -7,15 +7,15 @@ from langgraph.graph import END, START, StateGraph
 
 from researchpilot.agents.analyst import analysis_agent
 from researchpilot.agents.researcher import research_agent
+from researchpilot.agents.runner import run_isolated
 from researchpilot.agents.writer import writer_agent
 from researchpilot.languages import SUPPORTED_LANGUAGES
+from researchpilot.tools.write import ReportWritingTools
 
 
 class ResearchPilotState(TypedDict):
     query: str
     language: str
-    output_format: Literal["markdown", "md"] | None
-    output_dir: str
     research_output: str
     sources: list[dict[str, Any]]
     analysis_report: dict[str, Any]
@@ -79,8 +79,8 @@ def run_writer(state: ResearchPilotState) -> dict[str, Any]:
             sources=sources,
             language=state.get("language", "en"),
             user_query=state["query"],
-            output_format=state.get("output_format", "markdown"),
-            output_dir=state.get("output_dir", "reports"),
+            # Only the parent may publish an export after a successful run.
+            output_format=None,
         )
 
         return {"writer_result": result}
@@ -108,6 +108,24 @@ def build_graph():
 research_pilot_graph = build_graph()
 
 
+def _execute_graph(
+    initial_state: ResearchPilotState,
+    on_stage: Callable[[str], None] | None,
+) -> dict[str, Any]:
+    """Run inside the supervised worker."""
+    result = dict(initial_state)
+    if on_stage:
+        on_stage("researcher")
+    for stage in research_pilot_graph.stream(initial_state, stream_mode="updates"):
+        for node, changes in stage.items():
+            result.update(changes)
+            if on_stage and node == "researcher":
+                on_stage("analyst")
+            elif on_stage and node == "analyst":
+                on_stage("writer")
+    return result
+
+
 def run_research_pilot(
     query: str,
     language: str | None = None,
@@ -129,30 +147,23 @@ def run_research_pilot(
     initial_state: ResearchPilotState = {
         "query": query.strip(),
         "language": language,
-        "output_format": output_format,
-        "output_dir": output_dir,
         "research_output": "",
         "sources": [],
         "analysis_report": {},
         "writer_result": {},
     }
 
-    result: dict[str, Any]
-    if on_stage is None:
-        result = research_pilot_graph.invoke(initial_state)
-    else:
-        on_stage("researcher")
-        result = dict(initial_state)
-        for stage in research_pilot_graph.stream(initial_state, stream_mode="updates"):
-            for node, changes in stage.items():
-                result.update(changes)
-                if node == "researcher":
-                    on_stage("analyst")
-                elif node == "analyst":
-                    on_stage("writer")
-
+    result = run_isolated(dict(initial_state), on_stage)
     writer_result = result["writer_result"]
     validation = writer_result.get("validation", {})
+    export_path = None
+    if output_format is not None:
+        try:
+            export_path = ReportWritingTools(output_dir=output_dir).export_markdown(
+                writer_result["report"]
+            )
+        except OSError as exc:
+            raise RuntimeError("Report export failed.") from exc
 
     return {
         "query": result["query"],
@@ -164,5 +175,5 @@ def run_research_pilot(
         "citation_registry": writer_result.get("registry", []),
         "validation": validation,
         "report_validated": bool(validation.get("valid")),
-        "export_path": writer_result.get("export_path"),
+        "export_path": export_path,
     }

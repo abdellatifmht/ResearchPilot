@@ -8,10 +8,12 @@ authors = [
 ]
 requires-python = ">=3.14"
 dependencies = [
+    "httpx>=0.28.1",
     "langchain>=1.4.7",
     "langchain-google-genai>=4.4.2",
     "pyright>=1.1.414",
     "python-dotenv>=1.2.4",
+    "requests>=2.32",
     "ruff>=0.17.2",
     "tavily-python>=0.8.5",
 ]
