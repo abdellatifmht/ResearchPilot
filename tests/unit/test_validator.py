@@ -4,10 +4,10 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from researchpilot.agents import validator
-from researchpilot.agents.validator import (
+from researchpilot.agents.validator import validate_factual_support
+from researchpilot.schemas import (
     ClaimAssessment,
     FactualValidationReport,
-    validate_factual_support,
 )
 
 REGISTRY = [{"id": "S1", "url": "https://example.com/a", "title": "A"}]

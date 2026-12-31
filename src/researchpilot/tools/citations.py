@@ -10,7 +10,7 @@ from __future__ import annotations
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
-__all__ = ["build_source_registry", "normalize_url"]
+from researchpilot.schemas import ReportDraft
 
 
 def normalize_url(url: str) -> str:
@@ -23,7 +23,7 @@ def normalize_url(url: str) -> str:
     return urlunsplit((scheme, netloc, path, parts.query, ""))
 
 
-def _author_text(source: dict[str, Any]) -> str:
+def author_text(source: dict[str, Any]) -> str:
     author = source.get("author") or source.get("authors")
     if isinstance(author, str):
         return author.strip()
@@ -33,7 +33,7 @@ def _author_text(source: dict[str, Any]) -> str:
     return ""
 
 
-def _published_date(source: dict[str, Any]) -> Any:
+def published_date(source: dict[str, Any]) -> Any:
     return source.get("published_date") or source.get("date")
 
 
@@ -80,10 +80,87 @@ def build_source_registry(
                 "title": str(source.get("title") or "Untitled source").strip(),
                 "url": url.strip(),
                 "normalized_url": normalized_url,
-                "author": _author_text(source),
+                "author": author_text(source),
                 "publisher": source.get("publisher"),
-                "published_date": _published_date(source),
+                "published_date": published_date(source),
             }
         )
 
     return registry
+
+
+class UnknownCitations(ValueError):
+    """Keep the rejected references available for the writer's correction pass."""
+
+    def __init__(self, ids: set[str], urls: set[str]):
+        self.ids = sorted(ids)
+        self.urls = sorted(urls)
+        super().__init__(f"Unknown source URLs or ids: {self.urls + self.ids}")
+
+
+def resolve_sections(
+    draft: ReportDraft, registry: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """Convert paragraph references to stable ids, preserving order and removing duplicates."""
+    by_url = {entry["url"]: entry["id"] for entry in registry}
+    ids = set(by_url.values())
+    invalid_ids: set[str] = set()
+    invalid_urls: set[str] = set()
+    sections = []
+    for section in draft.sections:
+        paragraphs = []
+        for paragraph in section.paragraphs:
+            references = []
+            for value in paragraph.source_ids:
+                if value in ids:
+                    references.append(value)
+                elif value in by_url:  # Earlier drafts used URLs in source_ids.
+                    references.append(by_url[value])
+                else:
+                    invalid_ids.add(value)
+            for url in paragraph.source_urls:
+                if url in by_url:
+                    references.append(by_url[url])
+                else:
+                    invalid_urls.add(url)
+            paragraphs.append(
+                {"text": paragraph.text, "source_ids": list(dict.fromkeys(references))}
+            )
+        sections.append({"heading": section.heading, "paragraphs": paragraphs})
+
+    if invalid_ids or invalid_urls:
+        raise UnknownCitations(invalid_ids, invalid_urls)
+    return sections
+
+
+def reference_numbers(
+    references: list[str | int], registry: list[dict[str, Any]]
+) -> list[int]:
+    """Resolve ids, URLs and numbered markers once per paragraph."""
+    index: dict[str, int] = {}
+    for source in registry:
+        if not str(source.get("reference", "")).isdigit():
+            continue
+        number = int(source["reference"])
+        keys = [source.get("id"), source.get("citation"), str(number), f"[{number}]"]
+        url = source.get("url")
+        if isinstance(url, str) and url.strip():
+            keys.extend(
+                [url.strip(), source.get("normalized_url") or normalize_url(url)]
+            )
+        for key in keys:
+            if key is not None:
+                text = str(key).strip()
+                index[text] = number
+                index.setdefault(text.casefold(), number)
+
+    numbers = []
+    for reference in references:
+        if isinstance(reference, bool):
+            raise TypeError("Citation references must be numbers, source ids, or URLs.")
+        text = str(reference).strip()
+        number = index.get(text, index.get(text.casefold()))
+        if number is None:
+            raise ValueError(f"Unknown source reference: {reference!r}")
+        numbers.append(number)
+    return list(dict.fromkeys(numbers))

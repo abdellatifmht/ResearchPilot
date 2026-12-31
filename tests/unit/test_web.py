@@ -6,7 +6,8 @@ from http.server import ThreadingHTTPServer
 from threading import Thread
 from unittest.mock import patch
 
-from researchpilot import graph, web
+from researchpilot import web
+from researchpilot.agents import graph
 
 
 class InterfaceTests(unittest.TestCase):

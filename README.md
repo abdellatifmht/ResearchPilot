@@ -92,6 +92,26 @@ print(result["report_validated"])
 print(result["validation"]["factual"]["unsupported_claims"])
 ```
 
+## Code organization
+
+Under `src/researchpilot/`, the agents decide when to call a model or a tool.
+The tools handle provider requests and data processing.
+
+- [agents/graph.py](src/researchpilot/agents/graph.py) runs research, analysis
+  and writing in order. The researcher runs its own tool loop. The writer
+  requests factual review and can revise the draft once.
+- [tools/research.py](src/researchpilot/tools/research.py) registers the four
+  Tavily tools. [tools/analysis.py](src/researchpilot/tools/analysis.py) prepares
+  pages for analysis and checks source identifiers.
+- [tools/citations.py](src/researchpilot/tools/citations.py) resolves references,
+  [tools/validation.py](src/researchpilot/tools/validation.py) prepares claims
+  and combines assessments, and [tools/write.py](src/researchpilot/tools/write.py)
+  renders and exports Markdown.
+- [schemas.py](src/researchpilot/schemas.py) defines the shared Pydantic models.
+
+For direct graph imports, replace `researchpilot.graph` with
+`researchpilot.agents.graph`. The public Python import above is unchanged.
+
 ## Development
 
 The tests use simulated provider responses and require no API keys.

@@ -8,9 +8,9 @@ from unittest.mock import Mock, patch
 
 from langchain_core.messages import AIMessage
 
-from researchpilot import main, run_research_pilot
-from researchpilot.agents import analyst, researcher, validator, writer
-from researchpilot.tools import analysis, research
+from researchpilot import main, run_research_pilot, schemas
+from researchpilot.agents import researcher
+from researchpilot.tools import research
 from researchpilot.utils import config
 
 URL = "https://example.org/series"
@@ -56,10 +56,10 @@ class WorkflowTests(unittest.TestCase):
             AIMessage(content='{"language":"en","summary":"Five episodes."}'),
         ]
         analysis_model = Mock()
-        analysis_model.invoke.return_value = analyst.AnalysisReport(
-            source_summaries=[analyst.SourceSummary(source_url=URL, summary=CLAIM)],
+        analysis_model.invoke.return_value = schemas.AnalysisReport(
+            source_summaries=[schemas.SourceSummary(source_url=URL, summary=CLAIM)],
             atomic_facts=[
-                analyst.AtomicFact(
+                schemas.AtomicFact(
                     statement=CLAIM, category="Série", source_urls=[URL], evidence=CLAIM
                 )
             ],
@@ -67,14 +67,14 @@ class WorkflowTests(unittest.TestCase):
         )
 
         def draft(text: str):
-            return writer.ReportDraft(
+            return schemas.ReportDraft(
                 title="Série",
                 introduction="Présentation",
                 sections=[
-                    writer.ReportSection(
+                    schemas.ReportSection(
                         heading="Durée",
                         paragraphs=[
-                            writer.ReportParagraph(text=text, source_ids=["S1"])
+                            schemas.ReportParagraph(text=text, source_ids=["S1"])
                         ],
                     )
                 ],
@@ -85,27 +85,24 @@ class WorkflowTests(unittest.TestCase):
         writing_model.invoke.side_effect = [draft("Six épisodes."), draft(CLAIM)]
         validation_model = Mock()
         validation_model.invoke.side_effect = [
-            validator.FactualValidationReport(
+            schemas.FactualValidationReport(
                 scope_alignment=True,
                 assessments=[
-                    validator.ClaimAssessment(
-                        claim_index=0, supported=ok, reason=reason
-                    )
+                    schemas.ClaimAssessment(claim_index=0, supported=ok, reason=reason)
                 ],
             )
             for ok, reason in [(False, "Wrong count"), (True, "Supported")]
         ]
         model.with_structured_output.side_effect = {
-            analyst.AnalysisReport: analysis_model,
-            writer.ReportDraft: writing_model,
-            validator.FactualValidationReport: validation_model,
+            schemas.AnalysisReport: analysis_model,
+            schemas.ReportDraft: writing_model,
+            schemas.FactualValidationReport: validation_model,
         }.__getitem__
         with (
             TemporaryDirectory() as output,
             patch.object(researcher, "get_model", return_value=model),
             patch.object(config, "get_model", return_value=model),
             patch.object(research, "get_tavily_client", return_value=tavily),
-            patch.object(analysis, "get_tavily_client", return_value=tavily),
         ):
             result = run_research_pilot(
                 "Episode count?", language="fr-FR", output_dir=output

@@ -37,7 +37,7 @@ they were all removed by the minimum relevance check.
 ### Fix
 
 Updated `_filter_sources` in
-[`src/researchpilot/agents/researcher.py`](src/researchpilot/agents/researcher.py)
+[`src/researchpilot/agents/researcher.py`](../src/researchpilot/agents/researcher.py)
 to accept both raw and normalized records:
 
 ```python
@@ -89,7 +89,7 @@ The request exceeded the free-tier input-token limit.
 ### Fix
 
 Updated `_content_for_analysis` in
-[`src/researchpilot/agents/analyst.py`](src/researchpilot/agents/analyst.py)
+[`src/researchpilot/agents/analyst.py`](../src/researchpilot/agents/analyst.py)
 to limit the content sent for each source to the existing
 `PAGE_CONTENT_LIMIT` value:
 
@@ -126,7 +126,7 @@ data.
 
 ### Fix
 
-Updated [`src/researchpilot/graph.py`](src/researchpilot/graph.py) so both
+Updated [`src/researchpilot/agents/graph.py`](../src/researchpilot/agents/graph.py) so both
 workflow stages raise an explicit error with the original exception preserved
 as its cause:
 
@@ -188,9 +188,9 @@ contradictions: 0
 
 Pylance syntax checks passed for:
 
-- [`src/researchpilot/agents/analyst.py`](src/researchpilot/agents/analyst.py)
-- [`src/researchpilot/graph.py`](src/researchpilot/graph.py)
-- [`src/researchpilot/agents/researcher.py`](src/researchpilot/agents/researcher.py)
+- [`src/researchpilot/agents/analyst.py`](../src/researchpilot/agents/analyst.py)
+- [`src/researchpilot/agents/graph.py`](../src/researchpilot/agents/graph.py)
+- [`src/researchpilot/agents/researcher.py`](../src/researchpilot/agents/researcher.py)
 
 ## Current behavior
 
@@ -201,25 +201,14 @@ Pylance syntax checks passed for:
 - Research and analysis failures are raised explicitly instead of being
   converted into misleading empty arrays.
 
-## Refactoring
+## Current file locations
 
-The researcher agent previously contained both LLM orchestration and
-research-data processing. The following research concerns now live in
-[`src/researchpilot/tools/research/__init__.py`](src/researchpilot/tools/research/__init__.py):
-
-- Complementary search-query construction.
-- Source reliability and freshness scoring.
-- Search-result filtering, ranking, and normalization.
-- Parsing serialized source records returned in tool messages.
-- Coordinating the three Tavily searches used by a research query.
-
-[`src/researchpilot/agents/researcher.py`](src/researchpilot/agents/researcher.py)
-now focuses on:
-
-- Defining the LangChain tools exposed to the model.
-- Running the researcher graph.
-- Collecting the final summary and source records.
-
-This separation keeps Tavily-specific behavior reusable and testable without
-loading the researcher graph, while preserving the existing public
-`research_agent` behavior.
+- [Research tools](../src/researchpilot/tools/research.py) register the four
+  LangChain tools, run complementary searches, rank results, extract pages
+  and parse tool messages.
+- [Research agent](../src/researchpilot/agents/researcher.py) runs the
+  LangGraph tool loop and requests a fallback search when needed.
+- [Analysis tools](../src/researchpilot/tools/analysis.py) prepare readable
+  pages and validate source references for the analyst.
+- [Workflow](../src/researchpilot/agents/graph.py) reports stage failures
+  to the CLI and web interface.
