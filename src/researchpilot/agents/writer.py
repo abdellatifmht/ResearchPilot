@@ -1,50 +1,21 @@
+"""Draft a report, request factual review and coordinate one correction."""
+
 import json
-import re
 from typing import Any, Literal
 
 from langchain_core.messages import HumanMessage, SystemMessage
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel
 
 from researchpilot.agents.validator import validate_factual_support
 from researchpilot.languages import LANGUAGES, normalize_language
-from researchpilot.tools.citations import build_source_registry
+from researchpilot.schemas import ReportDraft
+from researchpilot.tools.citations import (
+    UnknownCitations,
+    build_source_registry,
+    resolve_sections,
+)
 from researchpilot.tools.write import ReportWritingTools
 from researchpilot.utils.config import get_structured_model
-
-
-class _DraftModel(BaseModel):
-    model_config = ConfigDict(str_strip_whitespace=True)
-
-
-class ReportParagraph(_DraftModel):
-    """A report paragraph and the source ids supporting it."""
-
-    text: str = Field(min_length=1)
-    source_ids: list[str] = Field(
-        default_factory=list,
-        description=("Stable source ids such as S1 or S2. Prefer these over URLs."),
-    )
-    source_urls: list[str] = Field(
-        default_factory=list,
-        description="Legacy URL citations; prefer source_ids.",
-    )
-
-
-class ReportSection(_DraftModel):
-    """A thematic section in the report."""
-
-    heading: str = Field(min_length=1)
-    paragraphs: list[ReportParagraph] = Field(min_length=1)
-
-
-class ReportDraft(_DraftModel):
-    """Structured draft returned by the language model."""
-
-    title: str = Field(min_length=1)
-    introduction: str = Field(min_length=1)
-    sections: list[ReportSection] = Field(min_length=1)
-    conclusion: str = Field(min_length=1)
-
 
 WRITER_PROMPT = """
 You are the Writer Agent of ResearchPilot.
@@ -106,96 +77,36 @@ Requirements:
 """
 
 
-def _analysis_payload(analysis: dict[str, Any] | BaseModel) -> dict[str, Any]:
-    """Normalize the analysis result to a dictionary."""
-    if isinstance(analysis, BaseModel):
-        return analysis.model_dump()
-    if isinstance(analysis, dict):
-        return analysis
-    raise TypeError("analysis must be a dictionary or a Pydantic model")
-
-
-def _source_urls(sources: list[dict[str, Any]]) -> set[str]:
-    """Collect exact, non-empty URLs from source records."""
-    return {
-        url.strip()
-        for source in sources
-        if isinstance(source, dict)
-        for url in [source.get("url")]
-        if isinstance(url, str) and url.strip()
-    }
-
-
-def _draft_word_count(draft: ReportDraft) -> int:
-    """Count the prose words in a draft, including title and conclusion."""
-    parts = [draft.title, draft.introduction, draft.conclusion]
-    parts.extend(
-        paragraph.text for section in draft.sections for paragraph in section.paragraphs
-    )
-    return len(re.findall(r"\b[\w'-]+\b", " ".join(parts)))
-
-
-def _draft_to_sections(draft: ReportDraft) -> list[dict[str, Any]]:
-    """Convert the structured LLM draft to ReportWritingTools' input format."""
-    return [
-        {
-            "heading": section.heading,
-            "paragraphs": [
-                {
-                    "text": paragraph.text,
-                    **(
-                        {
-                            "source_ids": list(
-                                paragraph.source_ids or paragraph.source_urls
-                            )
-                        }
-                        if paragraph.source_ids or paragraph.source_urls
-                        else {}
-                    ),
-                    **(
-                        {"source_urls": list(paragraph.source_urls)}
-                        if paragraph.source_urls
-                        else {}
-                    ),
-                }
-                for paragraph in section.paragraphs
-            ],
-        }
-        for section in draft.sections
-    ]
-
-
 def _draft_report(
     analysis: dict[str, Any],
-    sources: list[dict[str, Any]],
+    registry: list[dict[str, Any]],
     language: str,
-    user_query: str | None,
+    user_query: str,
     organized_findings: dict[str, list[dict[str, Any]]],
     validation_feedback: dict[str, Any] | None = None,
-    registry: list[dict[str, Any]] | None = None,
 ) -> ReportDraft:
     """Ask the LLM for a structured report draft."""
-    active_registry = registry or build_source_registry(sources)
     request = {
-        "requested_language": LANGUAGES[normalize_language(language)].name,
+        "requested_language": LANGUAGES[language].name,
         "language_code": language,
-        "research_question": user_query or analysis.get("research_question", ""),
+        "research_question": user_query,
         "analysis": analysis,
         "organized_findings": organized_findings,
         "validation_feedback": validation_feedback or {},
         "available_sources": [
             {
                 key: source.get(key)
-                for key in ("id", "url", "title", "author", "publisher")
+                for key in (
+                    "id",
+                    "url",
+                    "title",
+                    "author",
+                    "publisher",
+                    "published_date",
+                )
                 if source.get(key) is not None
             }
-            | (
-                {"published_date": source.get("published_date") or source.get("date")}
-                if source.get("published_date") or source.get("date")
-                else {}
-            )
-            for source in active_registry
-            if isinstance(source, dict) and source.get("id") and source.get("url")
+            for source in registry
         ],
     }
 
@@ -214,107 +125,7 @@ def _draft_report(
     return ReportDraft.model_validate(response)
 
 
-def _find_unsupported_urls(
-    draft: ReportDraft,
-    available_urls: set[str],
-) -> list[str]:
-    """Return source URLs cited by the draft but absent from the source list."""
-    invalid: set[str] = set()
-
-    for section in draft.sections:
-        for paragraph in section.paragraphs:
-            for url in paragraph.source_urls:
-                normalized = url.strip()
-                if normalized not in available_urls:
-                    invalid.add(normalized)
-
-    return sorted(invalid)
-
-
-def _find_unsupported_source_ids(
-    draft: ReportDraft,
-    available_ids: set[str],
-    available_urls: set[str] | None = None,
-) -> list[str]:
-    """Return source ids cited by the draft but absent from the registry."""
-    invalid: set[str] = set()
-
-    for section in draft.sections:
-        for paragraph in section.paragraphs:
-            for source_id in paragraph.source_ids:
-                normalized = source_id.strip()
-                if normalized in available_ids:
-                    continue
-                # Legacy drafts may put a URL in source_ids; accept it when it
-                # matches a supplied source URL.
-                if available_urls and normalized in available_urls:
-                    continue
-                invalid.add(normalized)
-
-    return sorted(invalid)
-
-
-def _urls_to_source_ids(
-    sections: list[dict[str, Any]],
-    registry: list[dict[str, Any]],
-) -> list[dict[str, Any]]:
-    """Replace source URLs in paragraph metadata with registry source IDs."""
-    valid_ids = {str(source["id"]).strip() for source in registry if source.get("id")}
-    url_to_id = {
-        str(source["url"]).strip(): str(source["id"])
-        for source in registry
-        if source.get("url") and source.get("id")
-    }
-
-    converted: list[dict[str, Any]] = []
-
-    for section in sections:
-        new_section = {**section}
-        paragraphs = []
-
-        for paragraph in section.get("paragraphs", []):
-            item = {**paragraph}
-
-            raw_ids = item.pop("source_ids", [])
-            raw_urls = item.pop("source_urls", [])
-            references = [
-                *(raw_ids if isinstance(raw_ids, list) else [raw_ids]),
-                *(raw_urls if isinstance(raw_urls, list) else [raw_urls]),
-            ]
-            references = [reference for reference in references if reference]
-
-            if references:
-                unknown: list[Any] = []
-                source_ids: list[str] = []
-
-                for reference in references:
-                    if not isinstance(reference, str):
-                        unknown.append(reference)
-                        continue
-
-                    text = reference.strip()
-                    source_id = text if text in valid_ids else url_to_id.get(text)
-                    if source_id is None:
-                        unknown.append(text)
-                        continue
-
-                    if source_id not in source_ids:
-                        source_ids.append(source_id)
-
-                if unknown:
-                    raise ValueError(f"Unknown source URLs or ids: {unknown}")
-
-                item["source_ids"] = source_ids
-
-            paragraphs.append(item)
-
-        new_section["paragraphs"] = paragraphs
-        converted.append(new_section)
-
-    return converted
-
-
-def generate_report(
+def writer_agent(
     analysis: dict[str, Any] | BaseModel,
     sources: list[dict[str, Any]],
     language: str = "en",
@@ -326,71 +137,59 @@ def generate_report(
     """Draft, format, validate, and optionally export the research report."""
     language = normalize_language(language)
 
-    if not sources:
-        raise ValueError("At least one source is required to write a cited report.")
-
-    if output_format is not None and output_format not in {"markdown", "md"}:
+    if output_format not in {None, "markdown", "md"}:
         raise ValueError("output_format must be 'markdown' or 'md'.")
-    if output_format and filename:
-        ReportWritingTools.validate_filename(filename, ".md")
+    export_name = None
+    if output_format is not None:
+        export_name = ReportWritingTools.validate_filename(
+            filename or "research_report.md", ".md"
+        )
 
-    analysis_data = _analysis_payload(analysis)
-    available_urls = _source_urls(sources)
-    if not available_urls:
+    registry = build_source_registry(sources)
+    if not registry:
         raise ValueError("At least one source with a valid URL is required.")
-
-    # Create one utility instance and reuse it for every report operation.
-    active_tools = ReportWritingTools(
-        output_dir=output_dir,
-        language=language,
+    analysis_data = (
+        analysis.model_dump() if isinstance(analysis, BaseModel) else analysis
     )
-
-    raw_findings = (
+    if not isinstance(analysis_data, dict):
+        raise TypeError("analysis must be a dictionary or a Pydantic model")
+    query = user_query or analysis_data.get("research_question", "")
+    tools = ReportWritingTools(output_dir=output_dir, language=language)
+    findings = tools.organize_findings(
         analysis_data.get("atomic_facts") or analysis_data.get("findings") or []
     )
-    findings = (
-        [item for item in raw_findings if isinstance(item, dict)]
-        if isinstance(raw_findings, list)
-        else []
-    )
-    grouped_findings = active_tools.organize_findings(findings) if findings else {}
-
-    registry = active_tools.build_citation_registry(sources)
-    available_ids = {str(source["id"]) for source in registry if source.get("id")}
-
-    # Share one correction budget across citation, factual and scope errors.
     feedback = None
+
+    # Citation and factual errors share a single revision budget.
     while True:
         draft = _draft_report(
             analysis=analysis_data,
-            sources=sources,
-            language=language,
-            user_query=user_query,
-            organized_findings=grouped_findings,
             registry=registry,
+            language=language,
+            user_query=query,
+            organized_findings=findings,
             validation_feedback=feedback,
         )
-        invalid_ids = _find_unsupported_source_ids(draft, available_ids, available_urls)
-        invalid_urls = _find_unsupported_urls(draft, available_urls)
-        if invalid_ids or invalid_urls:
+        try:
+            sections = resolve_sections(draft, registry)
+        except UnknownCitations as exc:
             if feedback is not None:
-                kind = "source ids" if invalid_ids else "source URLs"
+                kind = "source ids" if exc.ids else "source URLs"
                 raise ValueError(
                     f"The draft still contains unknown {kind} after retry: "
-                    + ", ".join(invalid_ids or invalid_urls)
-                )
+                    + ", ".join(exc.ids or exc.urls)
+                ) from exc
             feedback = {
                 "previous_draft": draft.model_dump(),
-                "invalid_source_ids": invalid_ids,
-                "invalid_urls": invalid_urls,
-                "allowed_source_ids": sorted(available_ids),
-                "allowed_urls": sorted(available_urls),
+                "invalid_source_ids": exc.ids,
+                "invalid_urls": exc.urls,
+                "allowed_source_ids": sorted(source["id"] for source in registry),
+                "allowed_urls": sorted(source["url"] for source in registry),
             }
             continue
 
-        sections = _urls_to_source_ids(_draft_to_sections(draft), registry)
-        factual_validation = validate_factual_support(
-            question=user_query or analysis_data.get("research_question"),
+        factual = validate_factual_support(
+            question=query,
             title=draft.title,
             introduction=draft.introduction,
             sections=sections,
@@ -398,94 +197,17 @@ def generate_report(
             registry=registry,
             language=language,
         )
-        if feedback is not None or (
-            factual_validation.get("valid") is not False
-            and factual_validation.get("scope_alignment") is not False
-        ):
-            break
+        needs_revision = (
+            factual.get("valid") is False or factual.get("scope_alignment") is False
+        )
+        if feedback is not None or not needs_revision:
+            return tools.finalize_report(
+                draft, sections, registry, factual, query, export_name
+            )
+
         feedback = {
             "previous_draft": draft.model_dump(),
-            "unsupported_claims": factual_validation.get("unsupported_claims", []),
-            "scope_alignment": factual_validation.get("scope_alignment"),
-            "scope_comment": factual_validation.get("scope_comment", ""),
+            "unsupported_claims": factual.get("unsupported_claims", []),
+            "scope_alignment": factual.get("scope_alignment"),
+            "scope_comment": factual.get("scope_comment", ""),
         }
-
-    used_ids = sorted(
-        {
-            source_id
-            for section in sections
-            for paragraph in section.get("paragraphs", [])
-            for source_id in paragraph.get("source_ids", [])
-        }
-    )
-    # Only cite sources that actually appear in the report body.
-    bibliography = [source for source in registry if str(source["id"]) in used_ids]
-
-    report = active_tools.generate_report(
-        title=draft.title,
-        introduction=draft.introduction,
-        sections=sections,
-        conclusion=draft.conclusion,
-        registry=bibliography,
-        language=language,
-    )
-
-    structure_validation = active_tools.validate_report(report, language=language)
-    citation_validation = active_tools.validate_citations(report, bibliography)
-    unused_ids = [
-        str(source["id"]) for source in registry if str(source["id"]) not in used_ids
-    ]
-
-    result: dict[str, Any] = {
-        "query": user_query or analysis_data.get("research_question", ""),
-        "language": language,
-        "report": report,
-        "registry": registry,
-        "validation": {
-            "valid": (
-                structure_validation["valid"]
-                and citation_validation["valid"]
-                and factual_validation.get("valid") is True
-                and factual_validation.get("scope_alignment") is True
-            ),
-            "structure": structure_validation,
-            "citations": citation_validation,
-            "factual": factual_validation,
-            "used_source_ids": used_ids,
-            "unused_source_ids": unused_ids,
-        },
-        "export_path": None,
-    }
-
-    if not result["validation"]["valid"]:
-        warning = LANGUAGES[language].warning
-        result["report"] = f"> **{warning}**\n\n{report}"
-
-    if output_format is not None:
-        result["export_path"] = active_tools.export_markdown(
-            report=result["report"],
-            filename=filename or "research_report.md",
-        )
-
-    return result
-
-
-def writer_agent(
-    analysis: dict[str, Any] | BaseModel,
-    sources: list[dict[str, Any]],
-    language: str = "en",
-    user_query: str | None = None,
-    output_format: Literal["markdown", "md"] | None = "markdown",
-    filename: str | None = None,
-    output_dir: str = "reports",
-) -> dict[str, Any]:
-    """Public agent entry point; delegates to the report-generation pipeline."""
-    return generate_report(
-        analysis=analysis,
-        sources=sources,
-        language=language,
-        user_query=user_query,
-        output_format=output_format,
-        filename=filename,
-        output_dir=output_dir,
-    )

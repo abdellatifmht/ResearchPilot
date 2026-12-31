@@ -1,106 +1,19 @@
-import json
-from typing import Any, Literal
+"""Choose search tools, follow up on their results and summarize the research."""
 
-from langchain_core.messages import (
-    HumanMessage,
-    SystemMessage,
-    ToolMessage,
-)
-from langchain_core.tools import tool
-from langgraph.graph import END, START, MessagesState, StateGraph
-from langgraph.prebuilt import ToolNode
+from typing import Any
 
-from researchpilot.languages import SUPPORTED_LANGUAGES
+from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage
+from langgraph.graph import START, MessagesState, StateGraph
+from langgraph.prebuilt import ToolNode, tools_condition
+
 from researchpilot.tools.research import (
-    TavilySearchTools,
     filter_sources,
+    parse_summary,
+    research_tools,
     source_records,
+    tavily_tools,
 )
 from researchpilot.utils.config import get_model
-
-tavily_tools = TavilySearchTools()
-
-
-class ResearchState(MessagesState):
-    query: str
-    language: str
-    summary: str
-
-
-@tool
-def web_search(query: str, max_results: int = 5) -> list[dict[str, Any]]:
-    """Search the web for relevant information.
-
-    Args:
-        query: The search question or keywords.
-        max_results: Maximum number of results to return.
-    """
-    if not query.strip():
-        raise ValueError("Search query cannot be empty.")
-
-    if not 1 <= max_results <= 20:
-        raise ValueError("max_results must be between 1 and 20.")
-
-    return tavily_tools.search(query.strip(), max_results)
-
-
-@tool
-def extract_page_content(urls: list[str]) -> dict[str, Any]:
-    """Extract readable content from web pages.
-
-    Args:
-        urls: URLs to extract, limited to the first 20 URLs.
-    """
-    if not urls:
-        raise ValueError("At least one URL is required.")
-
-    valid_urls = [url.strip() for url in urls if isinstance(url, str) and url.strip()][
-        :20
-    ]
-
-    if not valid_urls:
-        raise ValueError("At least one non-empty URL is required.")
-
-    return tavily_tools.extract_page_content(valid_urls)
-
-
-@tool
-def map_website(url: str) -> list[dict[str, Any]]:
-    """Discover pages and links available on a website.
-
-    Args:
-        url: Website URL to map.
-    """
-    if not url.strip():
-        raise ValueError("Website URL cannot be empty.")
-
-    return tavily_tools.map_website(url.strip())
-
-
-@tool
-def crawl_website(url: str, max_depth: int = 2) -> list[dict[str, Any]]:
-    """Crawl a website and return discovered page content.
-
-    Args:
-        url: Website URL to crawl.
-        max_depth: Maximum crawl depth, between 1 and 5.
-    """
-    if not url.strip():
-        raise ValueError("Website URL cannot be empty.")
-
-    if not 1 <= max_depth <= 5:
-        raise ValueError("max_depth must be between 1 and 5.")
-
-    return tavily_tools.crawl_website(url.strip(), max_depth)
-
-
-research_tools = [
-    web_search,
-    extract_page_content,
-    map_website,
-    crawl_website,
-]
-
 
 SYSTEM_PROMPT = """
 You are the Research Agent of ResearchPilot.
@@ -145,7 +58,7 @@ Example final response:
 """
 
 
-def researcher_node(state: ResearchState) -> dict[str, Any]:
+def researcher_node(state: MessagesState) -> dict[str, Any]:
     """Generate the next research action or the final response."""
 
     messages = [
@@ -158,120 +71,13 @@ def researcher_node(state: ResearchState) -> dict[str, Any]:
     return {"messages": [response]}
 
 
-def route_after_research(
-    state: ResearchState,
-) -> Literal["tools", "parse_result"]:
-    """Route to tools when llm requests them; otherwise parse the answer."""
-
-    if not state.get("messages"):
-        return "parse_result"
-
-    last_message = state["messages"][-1]
-
-    if getattr(last_message, "tool_calls", None):
-        return "tools"
-
-    return "parse_result"
-
-
-def parse_result_node(state: ResearchState) -> dict[str, str]:
-    """Parse the final JSON response into language and summary."""
-
-    messages = state.get("messages", [])
-
-    if not messages:
-        return {
-            "language": "",
-            "summary": "The search did not produce any usable response.",
-        }
-
-    content = getattr(messages[-1], "content", "")
-
-    if isinstance(content, list):
-        content = "\n".join(
-            block["text"]
-            for block in content
-            if isinstance(block, dict)
-            and block.get("type") == "text"
-            and isinstance(block.get("text"), str)
-        )
-
-    if not isinstance(content, str):
-        content = str(content)
-
-    try:
-        cleaned = content.strip()
-
-        # Handle accidental Markdown code fences.
-        if cleaned.startswith("```"):
-            lines = cleaned.splitlines()
-            if lines and lines[0].startswith("```"):
-                lines = lines[1:]
-            if lines and lines[-1].strip() == "```":
-                lines = lines[:-1]
-            cleaned = "\n".join(lines).strip()
-
-        data = json.loads(cleaned)
-
-        if not isinstance(data, dict):
-            raise TypeError("Expected a JSON object.")
-
-        language = data.get("language", "")
-        summary = data.get("summary", "")
-
-        if not isinstance(language, str):
-            language = ""
-
-        language = language.strip().lower()
-
-        if language not in SUPPORTED_LANGUAGES:
-            language = ""
-
-        if not isinstance(summary, str):
-            summary = str(summary or "")
-
-        summary = summary.strip()
-
-        if not summary:
-            summary = "The search did not produce any usable response."
-
-        return {
-            "language": language,
-            "summary": summary,
-        }
-
-    except json.JSONDecodeError, TypeError, ValueError:
-        # Fallback if llm does not return valid JSON.
-        return {
-            "language": "",
-            "summary": content.strip()
-            or "The search did not produce any usable response.",
-        }
-
-
 def build_researcher_graph():
-    """Build the internal research graph."""
-
-    builder = StateGraph(ResearchState)
-
+    builder = StateGraph(MessagesState)
     builder.add_node("researcher", researcher_node)
     builder.add_node("tools", ToolNode(research_tools))
-    builder.add_node("parse_result", parse_result_node)
-
     builder.add_edge(START, "researcher")
-
-    builder.add_conditional_edges(
-        "researcher",
-        route_after_research,
-        {
-            "tools": "tools",
-            "parse_result": "parse_result",
-        },
-    )
-
+    builder.add_conditional_edges("researcher", tools_condition)
     builder.add_edge("tools", "researcher")
-    builder.add_edge("parse_result", END)
-
     return builder.compile()
 
 
@@ -279,61 +85,26 @@ researcher_graph = build_researcher_graph()
 
 
 def research_agent(query: str) -> dict[str, Any]:
-    """Run research and return summary, language, and normalized sources."""
-
-    clean_query = query.strip()
-
-    if not clean_query:
+    """Run research and return the summary, detected language and ranked sources."""
+    query = query.strip()
+    if not query:
         raise ValueError("Research query cannot be empty.")
 
-    initial_state: ResearchState = {
-        "messages": [HumanMessage(content=clean_query)],
-        "query": clean_query,
-        "language": "",
-        "summary": "",
-    }
-
-    result = researcher_graph.invoke(initial_state, config={"recursion_limit": 40})
-    messages = result.get("messages", [])
-
-    summary = result.get("summary", "")
-    language = result.get("language", "")
-
-    if not isinstance(summary, str):
-        summary = str(summary or "")
-
-    if not isinstance(language, str):
-        language = ""
-
-    # Fallback: use the final message if the parse node did not populate summary.
-    if not summary.strip() and messages:
-        content = getattr(messages[-1], "content", "")
-
-        if isinstance(content, str):
-            summary = content
-
-        elif isinstance(content, list):
-            summary = "\n".join(
-                block["text"]
-                for block in content
-                if isinstance(block, dict)
-                and block.get("type") == "text"
-                and isinstance(block.get("text"), str)
-            )
-
-    # Collect sources from tool messages.
-    sources: list[dict[str, Any]] = []
-
-    for message in messages:
-        if isinstance(message, ToolMessage):
-            sources.extend(source_records(message.content))
-
-    # Extraction messages alone may contain URLs but no ranked search hits.
-    ranked = filter_sources(sources) or tavily_tools.search(clean_query, 10)
-
+    result = researcher_graph.invoke(
+        {"messages": [HumanMessage(content=query)]}, config={"recursion_limit": 40}
+    )
+    messages = result["messages"]
+    language, summary = parse_summary(messages[-1].content)
+    sources = [
+        record
+        for message in messages
+        if isinstance(message, ToolMessage)
+        for record in source_records(message.content)
+    ]
+    ranked = filter_sources(sources) or tavily_tools.search(query, 10)
     return {
-        "query": clean_query,
+        "query": query,
+        "language": language,
+        "summary": summary,
         "sources": ranked[:20],
-        "summary": summary.strip(),
-        "language": language.strip().lower(),
     }

@@ -3,17 +3,22 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from researchpilot.agents import analyst
-from researchpilot.agents.analyst import (
+from researchpilot.agents.analyst import analyze_sources
+from researchpilot.schemas import (
     AnalysisReport,
     AtomicFact,
     SourceSummary,
-    analyze_sources,
 )
+from researchpilot.tools.analysis import normalize_report_sources, prepare_sources
+from researchpilot.tools.citations import build_source_registry
+from researchpilot.tools.research import tavily_tools
 
 SOURCES = [
     {"id": "S1", "url": "https://example.com/a", "title": "A"},
 ]
-PAGES = [{"url": "https://example.com/a", "content": "The series has five episodes."}]
+PAGES = [
+    {"url": "https://example.com/a", "raw_content": "The series has five episodes."}
+]
 
 
 def _report(
@@ -46,9 +51,9 @@ class AnalystSourceIdTests(unittest.TestCase):
     def test_facts_receive_registry_source_ids(self) -> None:
         with (
             patch.object(
-                analyst.source_tools,
-                "fetch_pages",
-                return_value=PAGES,
+                tavily_tools,
+                "extract_page_content",
+                return_value={"results": PAGES},
             ),
             patch.object(
                 analyst,
@@ -67,9 +72,9 @@ class AnalystSourceIdTests(unittest.TestCase):
 
         with (
             patch.object(
-                analyst.source_tools,
-                "fetch_pages",
-                return_value=PAGES,
+                tavily_tools,
+                "extract_page_content",
+                return_value={"results": PAGES},
             ),
             patch.object(
                 analyst,
@@ -90,9 +95,9 @@ class AnalystSourceIdTests(unittest.TestCase):
 
         with (
             patch.object(
-                analyst.source_tools,
-                "fetch_pages",
-                return_value=PAGES,
+                tavily_tools,
+                "extract_page_content",
+                return_value={"results": PAGES},
             ),
             patch.object(
                 analyst,
@@ -107,14 +112,14 @@ class AnalystSourceIdTests(unittest.TestCase):
         report = _report()
         report.source_summaries[0].source_id = "S99"
         with self.assertRaisesRegex(ValueError, "Conflicting"):
-            analyst._normalize_report_sources(
-                report, analyst.build_source_registry(SOURCES)
-            )
+            normalize_report_sources(report, build_source_registry(SOURCES))
 
     def test_unread_source_is_rejected_even_if_in_search_results(self):
         other = "https://example.com/b"
         with (
-            patch.object(analyst.source_tools, "fetch_pages", return_value=PAGES),
+            patch.object(
+                tavily_tools, "extract_page_content", return_value={"results": PAGES}
+            ),
             patch.object(analyst, "get_structured_model") as model,
             self.assertRaisesRegex(ValueError, "invalid or unsourced"),
         ):
@@ -122,17 +127,15 @@ class AnalystSourceIdTests(unittest.TestCase):
             analyze_sources([*SOURCES, {"url": other}])
 
     def test_conflicting_ids_and_urls_are_rejected(self):
-        registry = analyst.build_source_registry(
-            [*SOURCES, {"url": "https://example.com/b"}]
-        )
+        registry = build_source_registry([*SOURCES, {"url": "https://example.com/b"}])
         with self.assertRaisesRegex(ValueError, "Conflicting"):
-            analyst._normalize_report_sources(_report(source_ids=["S2"]), registry)
+            normalize_report_sources(_report(source_ids=["S2"]), registry)
 
     def test_content_includes_stable_source_ids(self) -> None:
-        content = analyst._content_for_analysis(
-            PAGES,
-            analyst.build_source_registry(SOURCES),
-        )
+        with patch.object(
+            tavily_tools, "extract_page_content", return_value={"results": PAGES}
+        ):
+            content, _ = prepare_sources(SOURCES)
 
         self.assertIn("SOURCE ID: S1", content)
         self.assertIn("SOURCE URL: https://example.com/a", content)

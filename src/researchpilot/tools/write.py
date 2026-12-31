@@ -1,16 +1,4 @@
-"""Report-writing tools for ResearchPilot.
-
-``ReportWritingTools`` follows the same pattern as ``TavilySearchTools`` and
-``SourceContentTools``: it owns the writing-stage behaviour, while the writer
-agent wraps the relevant methods with LangChain's ``@tool`` decorator.
-
-The class covers three responsibilities:
-
-1. Build a stable citation registry from the analysed sources.
-2. Assemble a structured Markdown report (introduction, thematic sections,
-   conclusion, references) with ``[1]``, ``[2]`` citation markers.
-3. Save the report as Markdown.
-"""
+"""Markdown rendering, citation checks and report export."""
 
 from __future__ import annotations
 
@@ -20,7 +8,13 @@ from pathlib import Path
 from typing import Any
 
 from researchpilot.languages import LANGUAGES, normalize_language
-from researchpilot.tools.citations import build_source_registry, normalize_url
+from researchpilot.schemas import ReportDraft
+from researchpilot.tools.citations import (
+    author_text,
+    build_source_registry,
+    published_date,
+    reference_numbers,
+)
 
 __all__ = ["ReportWritingTools"]
 
@@ -55,10 +49,12 @@ class ReportWritingTools:
         language: str = "fr",
     ) -> None:
         self.output_dir = output_dir
-        self.language = language
+        self.language = normalize_language(language)
 
+    build_citation_registry = staticmethod(build_source_registry)
+
+    @staticmethod
     def organize_findings(
-        self,
         findings: list[dict[str, Any]],
     ) -> dict[str, list[dict[str, Any]]]:
         """Group findings into thematic sections for a report.
@@ -79,6 +75,78 @@ class ReportWritingTools:
             groups[category or "General"].append(finding)
 
         return dict(groups)
+
+    def finalize_report(
+        self,
+        draft: ReportDraft,
+        sections: list[dict[str, Any]],
+        registry: list[dict[str, Any]],
+        factual_validation: dict[str, Any],
+        query: str,
+        filename: str | None,
+    ) -> dict[str, Any]:
+        """Render, verify and optionally save the final draft."""
+        language = self.language
+        used_ids = sorted(
+            {
+                source_id
+                for section in sections
+                for paragraph in section.get("paragraphs", [])
+                for source_id in paragraph.get("source_ids", [])
+            }
+        )
+        # Only cite sources that actually appear in the report body.
+        bibliography = [source for source in registry if str(source["id"]) in used_ids]
+
+        report = self.generate_report(
+            title=draft.title,
+            introduction=draft.introduction,
+            sections=sections,
+            conclusion=draft.conclusion,
+            registry=bibliography,
+            language=language,
+        )
+
+        structure_validation = self.validate_report(report, language=language)
+        citation_validation = self.validate_citations(report, bibliography)
+        unused_ids = [
+            str(source["id"])
+            for source in registry
+            if str(source["id"]) not in used_ids
+        ]
+
+        result: dict[str, Any] = {
+            "query": query,
+            "language": language,
+            "report": report,
+            "registry": registry,
+            "validation": {
+                "valid": (
+                    structure_validation["valid"]
+                    and citation_validation["valid"]
+                    and factual_validation.get("valid") is True
+                    and factual_validation.get("scope_alignment") is True
+                ),
+                "structure": structure_validation,
+                "citations": citation_validation,
+                "factual": factual_validation,
+                "used_source_ids": used_ids,
+                "unused_source_ids": unused_ids,
+            },
+            "export_path": None,
+        }
+
+        if not result["validation"]["valid"]:
+            warning = LANGUAGES[language].warning
+            result["report"] = f"> **{warning}**\n\n{report}"
+
+        if filename is not None:
+            result["export_path"] = self.export_markdown(
+                report=result["report"],
+                filename=filename,
+            )
+
+        return result
 
     def generate_report(
         self,
@@ -105,33 +173,12 @@ class ReportWritingTools:
         citations take precedence over section-level citations. Citations can
         be numbers, source ids, or URLs and are rendered as [1], [2].
 
-        Prefer passing the output of build_citation_registry as registry. When
+        Prefer passing the output of build_source_registry as registry. When
         registry is omitted, it is built automatically from sources. When both
         are omitted, the report has no references.
         """
-        active_registry = registry
-        if not active_registry and sources:
-            active_registry = self.build_citation_registry(sources)
-
-        return self._render_report(
-            title=title,
-            introduction=introduction,
-            sections=sections,
-            conclusion=conclusion,
-            registry=active_registry or [],
-            language=language or self.language,
-        )
-
-    def _render_report(
-        self,
-        title: str,
-        introduction: str,
-        sections: list[dict[str, Any]],
-        conclusion: str,
-        registry: list[dict[str, Any]],
-        language: str,
-    ) -> str:
-        labels = self._labels(language)
+        registry = registry or self.build_citation_registry(sources or [])
+        labels = self._labels(language or self.language)
         lines = [
             f"# {title.strip() or labels['title']}",
             "",
@@ -191,8 +238,8 @@ class ReportWritingTools:
         no_content: str,
     ) -> list[str]:
         """Render one section's paragraphs and apply citation markers."""
-        raw_paragraphs = self._paragraph_values(section.get("paragraphs"))
-        if raw_paragraphs:
+        raw_paragraphs = section.get("paragraphs")
+        if isinstance(raw_paragraphs, (list, tuple)) and raw_paragraphs:
             items = [
                 self._paragraph_text_and_references(item) for item in raw_paragraphs
             ]
@@ -205,11 +252,7 @@ class ReportWritingTools:
             ]
             items = [(chunk, None) for chunk in chunks]
 
-        section_references = None
-        for key in ("source_ids", "sources", "references", "citations"):
-            if key in section:
-                section_references = self._coerce_references(section[key])
-                break
+        section_references = self._references(section)
 
         if not items:
             return [no_content]
@@ -217,26 +260,13 @@ class ReportWritingTools:
         paragraphs: list[str] = []
         last_index = len(items) - 1
         for index, (text, references) in enumerate(items):
-            effective_references = (
-                references
-                if references is not None
-                else section_references
-                if index == last_index
-                else None
-            )
-            if effective_references:
-                text = self.insert_citations(text, effective_references, registry)
+            if references is None and index == last_index:
+                references = section_references
+            if references:
+                text = self.insert_citations(text, references, registry)
             paragraphs.append(text)
 
         return paragraphs
-
-    @staticmethod
-    def _paragraph_values(value: Any) -> list[Any]:
-        if isinstance(value, list):
-            return value
-        if isinstance(value, tuple):
-            return list(value)
-        return []
 
     @staticmethod
     def _paragraph_text_and_references(item: Any) -> tuple[str, list[Any] | None]:
@@ -245,27 +275,8 @@ class ReportWritingTools:
             text = (
                 item.get("text") or item.get("content") or item.get("paragraph") or ""
             )
-            references: list[Any] | None = None
-            for key in ("source_ids", "sources", "references", "citations"):
-                if key in item:
-                    references = ReportWritingTools._coerce_references(item[key])
-                    break
-            return str(text), references
-        if isinstance(item, str):
-            return item, None
+            return str(text), ReportWritingTools._references(item)
         return str(item), None
-
-    def build_citation_registry(
-        self,
-        sources: list[dict[str, Any]],
-    ) -> list[dict[str, Any]]:
-        """Create a stable numbered citation registry from sources.
-
-        Sources are numbered in the order supplied, starting at [1], and are
-        de-duplicated by normalized URL. Pass sources in a deterministic order
-        so the same report keeps the same references when regenerated.
-        """
-        return build_source_registry(sources)
 
     def insert_citations(
         self,
@@ -279,12 +290,7 @@ class ReportWritingTools:
         URLs, or markers such as "[2]". Markers already present in the passage
         are not duplicated. Markers are placed before the final punctuation.
         """
-        numbers: list[int] = []
-        for reference in references:
-            number = self._resolve_reference(reference, registry)
-            if number not in numbers:
-                numbers.append(number)
-
+        numbers = reference_numbers(references, registry)
         existing = {int(number) for number in CITATION_PATTERN.findall(text)}
         missing = [number for number in numbers if number not in existing]
         if not missing:
@@ -345,9 +351,9 @@ class ReportWritingTools:
         reference = int(source["reference"])
         title = str(source.get("title") or labels["untitled"]).strip()
         url = str(source.get("url") or "").strip()
-        author = self._author_text(source)
+        author = author_text(source)
         publisher = str(source.get("publisher") or "").strip()
-        published_date = self._published_date(source)
+        date = published_date(source)
 
         segments: list[str] = []
         if author:
@@ -357,34 +363,23 @@ class ReportWritingTools:
             segments.append(f"{publisher.rstrip('.')}")
 
         line = ". ".join(segments)
-        if published_date:
-            line = f"{line}, {published_date}"
+        if date:
+            line = f"{line}, {date}"
         if url:
             return f"[{reference}] {line}. {url}"
         return f"[{reference}] {line}."
 
     @staticmethod
-    def _normalize_url(url: str) -> str:
-        """Normalize trivial URL differences for citation de-duplication."""
-        return normalize_url(url)
-
-    @staticmethod
-    def _author_text(source: dict[str, Any]) -> str:
-        author = source.get("author") or source.get("authors")
-        if isinstance(author, str):
-            return author.strip()
-        if isinstance(author, (list, tuple)):
-            names = [str(name).strip() for name in author if str(name).strip()]
-            return ", ".join(names)
-        return ""
-
-    @staticmethod
-    def _published_date(source: dict[str, Any]) -> Any:
-        return source.get("published_date") or source.get("date")
-
-    @staticmethod
-    def _coerce_references(value: Any) -> list[Any] | None:
+    def _references(item: dict[str, Any]) -> list[Any] | None:
         """Normalize a single reference or a collection of references."""
+        value = next(
+            (
+                item[key]
+                for key in ("source_ids", "sources", "references", "citations")
+                if key in item
+            ),
+            None,
+        )
         if value is None:
             return None
         if isinstance(value, bool):
@@ -393,81 +388,22 @@ class ReportWritingTools:
             return [value]
         if isinstance(value, (list, tuple, set)):
             references: list[Any] = []
-            for item in value:
-                if isinstance(item, dict):
+            for reference in value:
+                if isinstance(reference, dict):
                     candidate = (
-                        item.get("id")
-                        or item.get("url")
-                        or item.get("reference")
-                        or item.get("citation")
+                        reference.get("id")
+                        or reference.get("url")
+                        or reference.get("reference")
+                        or reference.get("citation")
                     )
                     if candidate is not None:
                         references.append(candidate)
-                elif isinstance(item, (str, int)) and not isinstance(item, bool):
-                    references.append(item)
+                elif isinstance(reference, (str, int)) and not isinstance(
+                    reference, bool
+                ):
+                    references.append(reference)
             return references
         raise ValueError("Citation references must be a number, source id, or URL.")
-
-    def _resolve_reference(
-        self,
-        reference: Any,
-        registry: list[dict[str, Any]],
-    ) -> int:
-        """Resolve a source id, URL, marker, or number to its registry number."""
-        if isinstance(reference, bool):
-            raise TypeError("Citation references must be numbers, source ids, or URLs.")
-
-        if isinstance(reference, int):
-            number = reference
-        else:
-            text = str(reference).strip()
-            if re.fullmatch(r"\[?\d+\]?", text):
-                number = int(text.strip("[]"))
-            else:
-                index = self._registry_index(registry)
-                number = index.get(text) or index.get(text.casefold())
-                if number is None:
-                    raise ValueError(f"Unknown source reference: {reference!r}")
-
-        known_numbers = {
-            int(source["reference"])
-            for source in registry
-            if isinstance(source, dict) and str(source.get("reference", "")).isdigit()
-        }
-        if number not in known_numbers:
-            raise ValueError(f"Citation [{number}] does not exist in the registry.")
-        return number
-
-    @staticmethod
-    def _registry_index(registry: list[dict[str, Any]]) -> dict[str, int]:
-        """Index a registry by id, citation marker, URL, and reference number."""
-        index: dict[str, int] = {}
-        for source in registry:
-            if not isinstance(source, dict):
-                continue
-            try:
-                reference = int(source["reference"])
-            except KeyError, TypeError, ValueError:
-                continue
-
-            url = source.get("url")
-            keys = [source.get("id"), source.get("citation"), str(reference)]
-            if isinstance(url, str) and url.strip():
-                keys.extend(
-                    (
-                        url.strip(),
-                        source.get("normalized_url")
-                        or ReportWritingTools._normalize_url(url),
-                    )
-                )
-
-            for key in keys:
-                if isinstance(key, (str, int)) and str(key).strip():
-                    text = str(key).strip()
-                    index[text] = reference
-                    index[text.casefold()] = reference
-
-        return index
 
     @staticmethod
     def _append_markers(text: str, markers: str) -> str:
@@ -529,49 +465,11 @@ class ReportWritingTools:
         output_dir: str | None = None,
     ) -> str:
         """Save a Markdown report as a UTF-8 file and return its path."""
-        return str(
-            self._write_markdown(
-                report,
-                filename,
-                output_dir or self.output_dir,
-            )
-        )
-
-    def export_report(
-        self,
-        report: str,
-        output_format: str = "markdown",
-        filename: str | None = None,
-        output_dir: str | None = None,
-    ) -> str:
-        """Export a report as Markdown.
-
-        Markdown is always the source format.
-        """
-        selected = output_format.strip().lower().lstrip(".")
-        destination_dir = output_dir or self.output_dir
-
-        if selected in {"md", "markdown"}:
-            return self.export_markdown(
-                report,
-                filename or "research_report.md",
-                destination_dir,
-            )
-
-        else:
-            raise ValueError("output_format must be 'markdown'")
-
-    def _write_markdown(
-        self,
-        report: str,
-        filename: str,
-        output_dir: str,
-    ) -> Path:
         if not report.strip():
             raise ValueError("report cannot be empty")
 
         safe_name = self.validate_filename(filename, ".md")
-        base = Path(output_dir).expanduser().resolve()
+        base = Path(output_dir or self.output_dir).expanduser().resolve()
         base.mkdir(parents=True, exist_ok=True)
         destination = (base / safe_name).resolve()
 
@@ -579,7 +477,7 @@ class ReportWritingTools:
             raise ValueError("Invalid output path")
 
         destination.write_text(report, encoding="utf-8")
-        return destination
+        return str(destination)
 
     @staticmethod
     def validate_filename(filename: str, suffix: str) -> str:

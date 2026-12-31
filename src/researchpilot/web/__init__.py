@@ -12,7 +12,7 @@ from typing import Any
 from tavily.errors import InvalidAPIKeyError, UsageLimitExceededError
 from tavily.errors import TimeoutError as TavilyTimeout
 
-from researchpilot.graph import run_research_pilot
+from researchpilot.agents.graph import run_research_pilot
 from researchpilot.languages import SUPPORTED_LANGUAGES
 
 ASSETS = {

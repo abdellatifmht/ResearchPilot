@@ -4,15 +4,20 @@ from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlparse
 
+from langchain_core.tools import tool
 from tavily.errors import TimeoutError as TavilyTimeout
 
+from researchpilot.languages import SUPPORTED_LANGUAGES
 from researchpilot.tools.citations import normalize_url
 from researchpilot.utils import CHARACTER_LIMIT, PAGE_CONTENT_LIMIT, get_tavily_client
 
 __all__ = [
     "TavilySearchTools",
     "filter_sources",
+    "parse_summary",
+    "research_tools",
     "source_records",
+    "tavily_tools",
 ]
 
 
@@ -158,6 +163,24 @@ def source_records(content: Any) -> list[dict[str, Any]]:
     return []
 
 
+def _readable_pages(response: dict[str, Any]) -> list[dict[str, str]]:
+    pages = []
+    for page in response.get("results") or []:
+        if not isinstance(page, dict):
+            continue
+        url, content = page.get("url"), page.get("raw_content")
+        if (
+            isinstance(url, str)
+            and url.strip()
+            and isinstance(content, str)
+            and content.strip()
+        ):
+            pages.append(
+                {"url": url.strip(), "raw_content": content[:PAGE_CONTENT_LIMIT]}
+            )
+    return pages
+
+
 class ResearchError(RuntimeError):
     """Raised when a topic cannot be researched."""
 
@@ -211,7 +234,11 @@ class TavilySearchTools:
             raise ResearchError("Error during web search.") from e
 
     def search(self, query: str, max_results: int = 5) -> list[dict[str, Any]]:
-        """Run complementary searches and return ranked source records."""
+        """Search the web for relevant information. Return at most 1 to 20 ranked results."""
+        if not query.strip():
+            raise ValueError("Search query cannot be empty.")
+        if not 1 <= max_results <= 20:
+            raise ValueError("max_results must be between 1 and 20.")
         raw_results: list[dict[str, Any]] = []
         last_error = None
         for optimized_query in _search_queries(query.strip()):
@@ -225,30 +252,15 @@ class TavilySearchTools:
         return ranked[:max_results]
 
     def extract_page_content(self, urls: list[str]) -> dict[str, Any]:
-        """Extract content from a web page using the Tavily API."""
+        """Extract readable content from the first 20 distinct web URLs."""
+        valid_urls = list(dict.fromkeys(url.strip() for url in urls if url.strip()))
+        if not valid_urls:
+            raise ValueError("At least one non-empty URL is required.")
         try:
-            page_contents = get_tavily_client().extract(
-                urls[:20]
-            )  # Limit to first 20 URLs (recommended by Tavily API)
-
-            successful_results = []
-
-            for page in page_contents.get("results", []):
-                url = page.get("url")
-                content = page.get("raw_content")
-
-                if not url or not content:
-                    continue  # Skip if URL or content is missing
-
-                successful_results.append(
-                    {
-                        "url": url,
-                        "raw_content": content[:PAGE_CONTENT_LIMIT],
-                    }
-                )
+            page_contents = get_tavily_client().extract(valid_urls[:20])
 
             return {
-                "results": successful_results,
+                "results": _readable_pages(page_contents),
                 "failed_results": page_contents.get("failed_results", []),
             }
 
@@ -256,37 +268,65 @@ class TavilySearchTools:
             raise ResearchError("Error during page content extraction.") from e
 
     def map_website(self, url: str) -> list[dict]:
-        """Map websites using the Tavily API."""
+        """Discover pages and links available on a website."""
+        if not url.strip():
+            raise ValueError("Website URL cannot be empty.")
         try:
-            mapped_websites = get_tavily_client().map(url)
+            mapped_websites = get_tavily_client().map(url.strip())
             return mapped_websites.get("results", [])
 
         except (OSError, TavilyTimeout) as e:
             raise ResearchError("Error during website mapping.") from e
 
     def crawl_website(self, url: str, max_depth: int = 2) -> list[dict]:
-        """Crawl a website using the Tavily API."""
+        """Crawl a website and return page content. Use a depth between 1 and 5."""
+        if not url.strip():
+            raise ValueError("Website URL cannot be empty.")
+        if not 1 <= max_depth <= 5:
+            raise ValueError("max_depth must be between 1 and 5.")
         try:
-            crawled_websites = get_tavily_client().crawl(url, max_depth)
-            results = []
-            for page in crawled_websites.get("results", []):
-                url = page.get("url")
-                content = page.get("raw_content")
-
-                if not url or not content:
-                    continue  # Skip if URL or content is missing
-
-                if isinstance(content, str):
-                    content = content[:PAGE_CONTENT_LIMIT]
-
-                results.append(
-                    {
-                        "url": url,
-                        "raw_content": content,
-                    }
-                )
-
-            return results
-
+            crawled_websites = get_tavily_client().crawl(url.strip(), max_depth)
+            return _readable_pages(crawled_websites)
         except (OSError, TavilyTimeout) as e:
             raise ResearchError("Error during website crawling.") from e
+
+
+# Bind the same methods for direct use and for LangGraph tool calling.
+tavily_tools = TavilySearchTools()
+research_tools = [
+    tool("web_search")(tavily_tools.search),
+    tool(tavily_tools.extract_page_content),
+    tool(tavily_tools.map_website),
+    tool(tavily_tools.crawl_website),
+]
+
+
+def parse_summary(content: Any) -> tuple[str, str]:
+    """Read JSON, fenced JSON, or a plain-text response from the researcher."""
+    if isinstance(content, list):
+        content = "\n".join(
+            block if isinstance(block, str) else block["text"]
+            for block in content
+            if isinstance(block, str)
+            or (
+                isinstance(block, dict)
+                and block.get("type") == "text"
+                and isinstance(block.get("text"), str)
+            )
+        )
+    text = str(content or "").strip()
+    fallback = "The search did not produce any usable response."
+    cleaned = text
+    if text.startswith("```"):
+        cleaned = "\n".join(text.splitlines()[1:]).removesuffix("```").strip()
+    try:
+        data = json.loads(cleaned)
+    except ValueError:
+        return "", text or fallback
+    if not isinstance(data, dict):
+        return "", text or fallback
+    code = str(data.get("language") or "").strip().lower()
+    return (
+        code if code in SUPPORTED_LANGUAGES else "",
+        str(data.get("summary") or "").strip() or fallback,
+    )

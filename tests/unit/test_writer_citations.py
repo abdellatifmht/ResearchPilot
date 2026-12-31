@@ -3,14 +3,13 @@ from typing import Any
 from unittest.mock import patch
 
 from researchpilot.agents import writer
-from researchpilot.agents.writer import (
+from researchpilot.languages import LANGUAGES
+from researchpilot.schemas import (
     ReportDraft,
     ReportParagraph,
     ReportSection,
-    _find_unsupported_urls,
-    _urls_to_source_ids,
 )
-from researchpilot.languages import LANGUAGES
+from researchpilot.tools.citations import resolve_sections
 from researchpilot.tools.write import ReportWritingTools
 
 SOURCES = [{"id": "S1", "url": "https://example.com/a", "title": "A"}]
@@ -54,7 +53,7 @@ class GenerateReportCitationTests(unittest.TestCase):
                 self.subTest(language=language),
                 patch.object(writer, "_draft_report", return_value=_draft_ids("S1")),
             ):
-                result = writer.generate_report(
+                result = writer.writer_agent(
                     ANALYSIS, SOURCES, language=language, output_format=None
                 )
                 for label in [
@@ -92,7 +91,7 @@ class GenerateReportCitationTests(unittest.TestCase):
             patch.object(writer, "_draft_report") as model,
             self.assertRaises(ValueError),
         ):
-            writer.generate_report(ANALYSIS, SOURCES, filename="../report.md")
+            writer.writer_agent(ANALYSIS, SOURCES, filename="../report.md")
         model.assert_not_called()
 
     def test_missing_scope_assessment_leaves_report_unverified(self):
@@ -104,7 +103,7 @@ class GenerateReportCitationTests(unittest.TestCase):
                 return_value={"valid": True, "scope_alignment": None},
             ),
         ):
-            result = writer.generate_report(ANALYSIS, SOURCES, output_format=None)
+            result = writer.writer_agent(ANALYSIS, SOURCES, output_format=None)
         self.assertFalse(result["validation"]["valid"])
 
     def test_valid_draft_does_not_retry(self) -> None:
@@ -113,7 +112,7 @@ class GenerateReportCitationTests(unittest.TestCase):
             "_draft_report",
             return_value=_draft("https://example.com/a"),
         ) as draft_report:
-            result = writer.generate_report(
+            result = writer.writer_agent(
                 ANALYSIS,
                 SOURCES,
                 output_format=None,
@@ -135,7 +134,7 @@ class GenerateReportCitationTests(unittest.TestCase):
             )
 
         with patch.object(writer, "_draft_report", side_effect=fake_draft):
-            result = writer.generate_report(
+            result = writer.writer_agent(
                 ANALYSIS,
                 SOURCES,
                 output_format=None,
@@ -165,7 +164,7 @@ class GenerateReportCitationTests(unittest.TestCase):
             ) as draft_report,
             self.assertRaisesRegex(ValueError, "after retry"),
         ):
-            writer.generate_report(
+            writer.writer_agent(
                 ANALYSIS,
                 SOURCES,
                 output_format=None,
@@ -179,7 +178,7 @@ class GenerateReportCitationTests(unittest.TestCase):
             "_draft_report",
             return_value=_draft_ids("S1"),
         ) as draft_report:
-            result = writer.generate_report(
+            result = writer.writer_agent(
                 ANALYSIS,
                 SOURCES,
                 output_format=None,
@@ -200,7 +199,7 @@ class GenerateReportCitationTests(unittest.TestCase):
             return _draft_ids("S99" if len(calls) == 1 else "S1")
 
         with patch.object(writer, "_draft_report", side_effect=fake_draft):
-            result = writer.generate_report(
+            result = writer.writer_agent(
                 ANALYSIS,
                 SOURCES,
                 output_format=None,
@@ -221,7 +220,7 @@ class GenerateReportCitationTests(unittest.TestCase):
             ) as draft_report,
             self.assertRaisesRegex(ValueError, "source ids"),
         ):
-            writer.generate_report(
+            writer.writer_agent(
                 ANALYSIS,
                 SOURCES,
                 output_format=None,
@@ -240,7 +239,7 @@ class GenerateReportCitationTests(unittest.TestCase):
             "_draft_report",
             return_value=_draft_ids("S1"),
         ):
-            result = writer.generate_report(
+            result = writer.writer_agent(
                 ANALYSIS,
                 sources,
                 output_format=None,
@@ -291,7 +290,7 @@ class GenerateReportCitationTests(unittest.TestCase):
                 return_value=factual,
             ),
         ):
-            result = writer.generate_report(
+            result = writer.writer_agent(
                 analysis,
                 SOURCES,
                 output_format=None,
@@ -315,7 +314,7 @@ class GenerateReportCitationTests(unittest.TestCase):
                 return_value={"valid": None, "scope_alignment": True},
             ),
         ):
-            result = writer.generate_report(
+            result = writer.writer_agent(
                 ANALYSIS, SOURCES, output_format=None, language="fr"
             )
         self.assertFalse(result["validation"]["valid"])
@@ -333,7 +332,7 @@ class GenerateReportCitationTests(unittest.TestCase):
                 writer, "validate_factual_support", return_value={"valid": False}
             ),
         ):
-            result = writer.generate_report(ANALYSIS, SOURCES, output_format=None)
+            result = writer.writer_agent(ANALYSIS, SOURCES, output_format=None)
         self.assertFalse(result["validation"]["valid"])
         self.assertEqual(draft.call_count, 2)
 
@@ -359,7 +358,7 @@ class GenerateReportCitationTests(unittest.TestCase):
                 return_value=factual,
             ),
         ):
-            result = writer.generate_report(
+            result = writer.writer_agent(
                 ANALYSIS,
                 SOURCES,
                 output_format=None,
@@ -369,43 +368,17 @@ class GenerateReportCitationTests(unittest.TestCase):
 
 
 class CitationHelperTests(unittest.TestCase):
-    def test_find_unsupported_urls_ignores_surrounding_whitespace(self) -> None:
-        draft = _draft("  https://example.com/a  ")
-        self.assertEqual(_find_unsupported_urls(draft, {"https://example.com/a"}), [])
+    def test_urls_ignore_surrounding_whitespace(self) -> None:
+        sections = resolve_sections(_draft("  https://example.com/a  "), SOURCES)
+        self.assertEqual(sections[0]["paragraphs"][0]["source_ids"], ["S1"])
 
     def test_urls_to_source_ids_uses_registry_ids(self) -> None:
-        sections = [
-            {
-                "heading": "H",
-                "paragraphs": [
-                    {
-                        "text": "T",
-                        "source_ids": ["https://example.com/a"],
-                    }
-                ],
-            }
-        ]
-        registry = [{"id": "S1", "url": "https://example.com/a"}]
-
-        converted = _urls_to_source_ids(sections, registry)
-
-        self.assertEqual(
-            converted[0]["paragraphs"][0]["source_ids"],
-            ["S1"],
-        )
+        sections = resolve_sections(_draft_ids("https://example.com/a"), SOURCES)
+        self.assertEqual(sections[0]["paragraphs"][0]["source_ids"], ["S1"])
 
     def test_urls_to_source_ids_rejects_unknown_urls(self) -> None:
-        sections = [
-            {
-                "heading": "H",
-                "paragraphs": [
-                    {"text": "T", "source_ids": ["https://unknown.example/x"]}
-                ],
-            }
-        ]
-
         with self.assertRaisesRegex(ValueError, "Unknown source URLs"):
-            _urls_to_source_ids(sections, [])
+            resolve_sections(_draft_ids("https://unknown.example/x"), [])
 
 
 if __name__ == "__main__":
