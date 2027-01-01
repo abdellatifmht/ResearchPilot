@@ -43,6 +43,7 @@ def report_payload(result: dict[str, Any]) -> dict[str, Any]:
         ],
         "language": result["language"],
         "checked": factual["checked_claims"],
+        "grounding": validation.get("grounding"),
         "aligned": factual.get("scope_alignment"),
         "citations_ok": validation.get("citations", {}).get("valid"),
         "structure_ok": validation.get("structure", {}).get("valid"),
@@ -56,6 +57,7 @@ def failure_message(exc: Exception, stage: str) -> str:
     """Explain a failure without sending credentials or provider errors to the client."""
     kind = exc.kind if isinstance(exc, ResearchFailure) else failure_kind(exc)
     messages = {
+        "grounding": "Aucun extrait proposé n’a pu être retrouvé dans les pages citées. Précisez votre question ou essayez d’autres sources.",
         "deadline": "Délai global dépassé ou insuffisant pour réessayer. Précisez votre question et relancez la recherche.",
         "rate": "Trop de requêtes. Réessayez dans quelques instants.",
         "quota": "Limite d’utilisation atteinte. Vérifiez vos quotas Gemini et Tavily avant de réessayer.",

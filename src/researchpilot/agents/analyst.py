@@ -5,8 +5,9 @@ from typing import Any
 from langchain_core.messages import HumanMessage, SystemMessage
 
 from researchpilot.languages import LANGUAGES, normalize_language
-from researchpilot.schemas import AnalysisReport
+from researchpilot.schemas import AnalysisReport, GroundedAnalysis
 from researchpilot.tools.analysis import normalize_report_sources, prepare_sources
+from researchpilot.tools.grounding import ground_report
 from researchpilot.utils.config import get_structured_model
 from researchpilot.utils.resilience import call_api
 
@@ -17,7 +18,7 @@ Analyze the supplied web pages and return a structured report.
 
 The requested output language is: {language}
 
-Write source summaries, fact statements, categories, evidence explanations,
+Write source summaries, fact statements, categories,
 and contradiction explanations in the requested language whenever possible.
 Preserve source URLs exactly as provided.
 
@@ -27,14 +28,18 @@ Requirements:
 - Assign every fact a short, reusable thematic category.
 - Reuse exactly the same category label for related facts.
 - Categories must describe the subject matter, not the source or the tone.
-- Associate every fact with one or more exact source URLs and a short evidence
-  quote or faithful excerpt from those sources.
+- For each fact, copy one short, contiguous passage from SOURCE CONTENT into
+  evidence. Keep the original language, spelling, numbers and punctuation.
+  Include the subject, qualifiers and negations. Do not translate, paraphrase,
+  join different passages, add quotation marks or insert ellipses.
+- Cite the exact URL and id of the page containing the passage. If two sources
+  use different wording, return separate facts with their own excerpts.
+- Omit facts for which you cannot quote a supporting passage.
 - Also report the matching source ids (S1, S2, ...) shown in the input.
 - Rate confidence as high, medium, or low according to how directly the
   supplied evidence supports the fact.
 - Do not associate a fact with a source that does not support it.
-- If the evidence only mentions the topic without confirming the specific
-  claim, use a lower confidence or do not report the fact.
+- Omit facts if the passage merely mentions the topic.
 - Detect contradictions only when sources make incompatible claims about the
   same subject.
 - Differences in scope, date, definitions, or uncertainty are not automatically
@@ -52,7 +57,7 @@ def analyze_sources(
     language: str = "en",
     *,
     user_query: str = "",
-) -> AnalysisReport:
+) -> GroundedAnalysis:
     """Fetch and analyze sources into summaries, facts, and contradictions."""
 
     formatted_content, registry = prepare_sources(sources)
@@ -75,7 +80,8 @@ def analyze_sources(
         ],
     )
 
-    return normalize_report_sources(AnalysisReport.model_validate(response), registry)
+    report = normalize_report_sources(AnalysisReport.model_validate(response), registry)
+    return ground_report(report, registry)
 
 
 def analysis_agent(

@@ -14,7 +14,24 @@ Les chemins ci-dessous sont relatifs à `src/researchpilot/`.
    et le niveau de confiance. `normalize_report_sources()` vérifie les références
    par rapport aux pages effectivement lues. Les modèles sont dans `schemas.py`.
 
-Voici un exemple de fait associé à la troisième source.
+## Vérification des extraits dans les pages citées
+
+Après la vérification des identifiants, `tools/grounding.py` recherche chaque
+extrait dans le texte fourni par Tavily pour chacune des pages citées.
+Il réutilise le contenu transmis à l’analyste. Les titres des résultats de
+recherche et les résumés générés ne servent pas de preuve.
+
+Le champ `evidence` doit reproduire un passage continu dans la langue de la
+source. Le contrôle tolère les différences d’espacement et les caractères
+Unicode canoniquement équivalents. Il conserve la casse et la ponctuation.
+Une traduction ou une reformulation absente du texte est écartée.
+
+Si un extrait attribué à S1 et S3 apparaît uniquement dans S3, seule la
+référence S3 est conservée. Aucun passage n’est réattribué à une page que
+l’analyste n’a pas citée. Un fait sans extrait correspondant est écarté.
+Quand aucun fait ne subsiste, la rédaction et l’export sont annulés.
+
+Voici un exemple de fait en français associé à un extrait en anglais de S3.
 
 ```json
 {
@@ -22,14 +39,17 @@ Voici un exemple de fait associé à la troisième source.
   "category": "Séries",
   "source_urls": ["https://example.com/series"],
   "source_ids": ["S3"],
-  "evidence": "La source indique explicitement cinq épisodes.",
+  "evidence": "The series has five episodes.",
   "confidence": "high"
 }
 ```
 
 ## Rédaction et correction
 
-`agents/writer.py` fournit au modèle les identifiants autorisés.
+`agents/writer.py` fournit au modèle les faits retenus et les identifiants
+associés. Les résumés et les explications des contradictions restent dans
+l’analyse pour consultation. Le validateur reçoit les extraits et leurs
+identifiants sans les interprétations de l’analyste.
 Dans `tools/citations.py`, `resolve_sections()` convertit les URL et identifiants
 du brouillon en références au registre. Si des références sont inconnues,
 `UnknownCitations` les regroupe pour que le rédacteur puisse les corriger.
@@ -52,6 +72,7 @@ expose `report_validated` et le détail des contrôles dans `validation`.
 
 | Champ de `validation` | Contenu |
 | --- | --- |
+| `grounding` | Faits retenus (`kept_facts`), faits écartés (`discarded_facts`) et références retirées des faits retenus (`removed_attributions`) |
 | `structure` | Présence du titre et des sections requises |
 | `citations` | Correspondance des numéros avec la bibliographie |
 | `factual` | Paragraphes vérifiés, rejets et adéquation du titre et de l’introduction |
@@ -73,6 +94,9 @@ uv run --locked python -m unittest discover -s tests/unit -v
 
 ## Limites
 
-La validation compare les paragraphes aux preuves extraites par l'analyste.
-Elle ne garantit ni l'exactitude des pages sources ni celle de chaque
+Le contrôle porte sur le texte extrait, limité à 6 000 caractères par page.
+Un passage présent plus loin dans le document peut donc être écarté.
+Retrouver une phrase indique sa provenance. Le validateur évalue séparément
+si elle justifie l’affirmation du rapport.
+Cette vérification ne garantit ni l'exactitude des pages sources ni celle de chaque
 formulation de la synthèse. Les sources originales restent à consulter.

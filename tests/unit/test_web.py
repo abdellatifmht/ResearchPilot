@@ -87,6 +87,16 @@ class InterfaceTests(unittest.TestCase):
         self.assertNotIn("private", body)
         self.assertNotIn("credentials", body)
 
+    def test_missing_excerpts_explains_why_there_is_no_report(self):
+        with patch.object(
+            web,
+            "run_research_pilot",
+            side_effect=web.ResearchFailure("analyst", "grounding"),
+        ):
+            _, body = self.request(data={"query": "test"})
+        self.assertIn("Aucun extrait", json.loads(body)["error"])
+        self.assertFalse(web.busy.locked())
+
     def test_deadline_releases_web_lock(self):
         with patch.object(web, "run_research_pilot", side_effect=DeadlineExceeded()):
             _, body = self.request(data={"query": "test"})
@@ -134,7 +144,18 @@ class InterfaceTests(unittest.TestCase):
                 "research_agent",
                 return_value={"sources": [source], "language": "en"},
             ),
-            patch.object(graph, "analysis_agent", return_value={"atomic_facts": []}),
+            patch.object(
+                graph,
+                "analysis_agent",
+                return_value={
+                    "atomic_facts": [{"evidence": "private evidence"}],
+                    "grounding": {
+                        "kept_facts": 1,
+                        "discarded_facts": 2,
+                        "removed_attributions": 0,
+                    },
+                },
+            ),
             patch.object(graph, "writer_agent", return_value=draft) as writer,
         ):
             status, body = self.request(data={"query": "  test  ", "language": "fr"})
@@ -147,6 +168,8 @@ class InterfaceTests(unittest.TestCase):
         )
         result = last["result"]
         self.assertEqual(result["query"], "test")
+        self.assertEqual(result["grounding"]["discarded_facts"], 2)
+        self.assertNotIn("private evidence", body)
         self.assertEqual(result["report"], "# Rapport")
         self.assertFalse(result["validated"])
         self.assertEqual(result["unsupported"], ["À revoir"])

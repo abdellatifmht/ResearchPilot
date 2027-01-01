@@ -28,7 +28,9 @@ class AtomicFact(BaseModel):
         ),
     )
     source_urls: list[str] = Field(default_factory=list)
-    evidence: str
+    evidence: str = Field(
+        description="One contiguous verbatim excerpt in the source language, including enough context to check the claim."
+    )
     source_ids: list[str] = Field(
         default_factory=list,
         description=(
@@ -60,6 +62,18 @@ class AnalysisReport(BaseModel):
     source_summaries: list[SourceSummary]
     atomic_facts: list[AtomicFact]
     contradictions: list[Contradiction]
+
+
+class GroundingSummary(BaseModel):
+    """Counts computed locally after the model has returned its proposals."""
+
+    kept_facts: int
+    discarded_facts: int
+    removed_attributions: int
+
+
+class GroundedAnalysis(AnalysisReport):
+    grounding: GroundingSummary
 
 
 class _DraftModel(BaseModel):

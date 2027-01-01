@@ -79,13 +79,18 @@ Markdown only after the worker returns successfully.
 
 1. The researcher ranks web results and keeps up to 20 distinct sources.
 2. The analyst extracts facts, supporting passages and contradictions from
-   readable pages. Each source keeps a stable identifier.
+   readable pages. [Grounding](src/researchpilot/tools/grounding.py) matches
+   each excerpt against the text extracted from its cited pages. Only matching
+   references and facts go to the writer. If none match, the run stops before
+   drafting or exporting a report.
 3. The writer drafts sections with source identifiers. The validator checks
    paragraph support and whether the title and introduction fit the evidence.
 4. The writer has one opportunity to correct citation, evidence or scope
    issues. A revised draft goes through the checks again.
 
-The validator compares paragraphs with extracted evidence. It cannot establish
+The Verification tab shows how many proposed facts had matching excerpts
+and how many were discarded. A text match establishes where a passage appeared.
+The validator separately checks whether the passage supports the paragraph. It cannot establish
 whether the underlying pages are accurate. Review the original sources before
 relying on the findings. A report with incomplete or failed validation carries
 a visible warning. Unknown source identifiers or URLs after correction stop
@@ -107,6 +112,7 @@ from researchpilot import run_research_pilot
 result = run_research_pilot("Urban trees and heat", language="fr", output_format=None)
 print(result["report"])
 print(result["report_validated"])
+print(result["validation"]["grounding"])
 print(result["validation"]["factual"]["unsupported_claims"])
 ```
 

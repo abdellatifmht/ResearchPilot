@@ -10,6 +10,7 @@ from researchpilot.agents.researcher import research_agent
 from researchpilot.agents.runner import run_isolated
 from researchpilot.agents.writer import writer_agent
 from researchpilot.languages import SUPPORTED_LANGUAGES
+from researchpilot.tools.grounding import NoGroundedEvidence
 from researchpilot.tools.write import ReportWritingTools
 
 
@@ -54,6 +55,8 @@ def run_analysis(state: ResearchPilotState) -> dict[str, Any]:
 
         return {"analysis_report": result}
 
+    except NoGroundedEvidence:
+        raise
     except Exception as exc:
         raise RuntimeError("Analysis stage failed.") from exc
 
@@ -156,6 +159,8 @@ def run_research_pilot(
     result = run_isolated(dict(initial_state), on_stage)
     writer_result = result["writer_result"]
     validation = writer_result.get("validation", {})
+    if "grounding" in result["analysis_report"]:
+        validation["grounding"] = result["analysis_report"]["grounding"]
     export_path = None
     if output_format is not None:
         try:
