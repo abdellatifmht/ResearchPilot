@@ -121,7 +121,9 @@ class GroundingTests(unittest.TestCase):
                 patch.object(graph, "writer_agent") as draft,
                 self.assertRaises(NoGroundedEvidence),
             ):
-                graph.run_research_pilot("Question", output_format=None)
+                graph.run_research_pilot(
+                    "Question", output_format=None, use_memory=False
+                )
             draft.assert_not_called()
 
     def test_drafting_and_review_receive_only_grounded_material(self):

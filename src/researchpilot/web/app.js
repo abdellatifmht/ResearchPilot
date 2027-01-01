@@ -224,6 +224,26 @@ function renderChecks(item) {
     return;
   }
 
+  if (item.memory) {
+    const { status, matched_reports, added_sources } = item.memory;
+    const labels = {
+      saved: "Rapport enregistré dans la mémoire locale.",
+      skipped: "Ce rapport n’a pas été ajouté à la mémoire locale.",
+      disabled: "Mémoire locale désactivée pour cette recherche.",
+      unavailable: "Mémoire locale indisponible. Le rapport reste accessible ici.",
+    };
+    panel.append(el("p", labels[status] || ""));
+    if (matched_reports) {
+      const reports = matched_reports === 1
+        ? "Un rapport similaire retrouvé."
+        : matched_reports + " rapports similaires retrouvés.";
+      const extra = added_sources === 1
+        ? "Une source supplémentaire transmise à l’analyse."
+        : added_sources + " sources supplémentaires transmises à l’analyse.";
+      panel.append(el("p", reports + " " + extra));
+    }
+  }
+
   if (item.grounding) {
     const { kept_facts, discarded_facts, removed_attributions } = item.grounding;
     const matched = kept_facts === 1
@@ -364,7 +384,7 @@ $("example").onclick = $("preview").onclick = () => {
 };
 
 function stage(name) {
-  const index = ["researcher", "analyst", "writer"].indexOf(name);
+  const index = ["memory_recall", "researcher", "analyst", "writer", "memory_save"].indexOf(name);
   document.querySelectorAll("#progress li").forEach((li, i) => {
     li.className = i < index ? "done" : i === index ? "active" : "";
   });
@@ -392,13 +412,15 @@ $("search").onsubmit = async (e) => {
   }
   view("progress");
   $("progress").querySelector("p").textContent = query;
-  stage("researcher");
+  const useMemory = $("memory").checked;
+  document.querySelectorAll("#progress [data-memory]").forEach((li) => (li.hidden = !useMemory));
+  stage(useMemory ? "memory_recall" : "researcher");
   let message = "Connexion interrompue. Vérifiez que le serveur local fonctionne puis réessayez.";
   try {
     const response = await fetch("/api/research", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ query, language: $("language").value || null }),
+      body: JSON.stringify({ query, language: $("language").value || null, use_memory: useMemory }),
     });
     const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
     let buffer = "";

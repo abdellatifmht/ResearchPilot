@@ -71,6 +71,10 @@
               ></label>
               <button class="primary" type="submit">Lancer la recherche<i data-icon="arrow"></i></button>
             </div>
+            <label class="memory-option">
+              <input id="memory" type="checkbox" checked />
+              Mémoire locale · Réutiliser les sources et conserver les rapports validés
+            </label>
           </form>
           <p role="alert" id="error" hidden></p>
           <div class="ideas-title">
@@ -84,9 +88,11 @@
           <h1>Recherche en cours</h1>
           <p></p>
           <ol>
+            <li data-memory>Consultation de la mémoire</li>
             <li>Collecte des sources</li>
             <li>Analyse des données</li>
             <li>Rédaction et vérification</li>
+            <li data-memory>Mise à jour de la mémoire</li>
           </ol>
         </section>
         <section id="result" hidden>
@@ -145,14 +151,16 @@
         </p>
         <p>
           L’historique conserve les dix derniers rapports dans cet onglet. Téléchargez les fichiers
-          Markdown avant de le fermer.
+          Markdown avant de le fermer. La mémoire locale de ChromaDB conserve les rapports
+          validés au-delà de la session, même après effacement de cet historique.
+          Décochez « Mémoire locale » pour effectuer une recherche sans lire ni enregistrer de rapport dans ChromaDB.
         </p>
       </div>
       <div id="confirm" hidden>
         <h2>Effacer l’historique ?</h2>
         <p>
-          Les rapports de cet onglet seront supprimés. Les fichiers téléchargés resteront sur votre
-          appareil.
+          Les rapports de cet onglet seront supprimés. Les fichiers téléchargés et les rapports
+          enregistrés dans la mémoire locale resteront sur votre appareil.
         </p>
         <button id="erase" class="primary">Effacer l’historique</button>
       </div>

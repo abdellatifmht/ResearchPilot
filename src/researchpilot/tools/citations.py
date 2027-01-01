@@ -13,6 +13,21 @@ from urllib.parse import urlsplit, urlunsplit
 from researchpilot.schemas import ReportDraft
 
 
+def is_source_url(url: str) -> bool:
+    """Apply the same URL checks to newly found and previously cited pages."""
+    try:
+        parsed = urlsplit(url)
+        return (
+            parsed.scheme in {"http", "https"}
+            and bool(parsed.hostname)
+            and parsed.username is None
+            and parsed.port != 0
+            and not any(char.isspace() for char in url)
+        )
+    except ValueError:
+        return False
+
+
 def normalize_url(url: str) -> str:
     """Normalize trivial URL differences for source de-duplication."""
     parts = urlsplit(url.strip())

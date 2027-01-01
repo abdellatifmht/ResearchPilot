@@ -282,6 +282,19 @@ textarea {
 textarea::placeholder {
   color: #7f908b;
 }
+.memory-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+  color: var(--muted);
+  font-size: 13px;
+  cursor: pointer;
+}
+.memory-option input {
+  margin: 0;
+  accent-color: var(--teal);
+}
 .tools {
   display: flex;
   align-items: center;

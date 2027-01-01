@@ -8,7 +8,7 @@ from langchain_core.tools import tool
 from tavily.errors import TimeoutError as TavilyTimeout
 
 from researchpilot.languages import SUPPORTED_LANGUAGES
-from researchpilot.tools.citations import normalize_url
+from researchpilot.tools.citations import is_source_url, normalize_url
 from researchpilot.utils import CHARACTER_LIMIT, PAGE_CONTENT_LIMIT, get_tavily_client
 from researchpilot.utils.resilience import call_api, failure_kind
 
@@ -92,17 +92,7 @@ def filter_sources(results: list[dict[str, Any]]) -> list[dict[str, Any]]:
             continue
 
         url = url.strip()
-        try:
-            parsed = urlparse(url)
-            if (
-                parsed.scheme not in {"http", "https"}
-                or not parsed.hostname
-                or parsed.username is not None
-                or parsed.port == 0
-                or any(char.isspace() for char in url)
-            ):
-                continue
-        except ValueError:
+        if not is_source_url(url):
             continue
         published_date = result.get("published_date")
         sources.append(

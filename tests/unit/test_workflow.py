@@ -128,7 +128,7 @@ class WorkflowTests(unittest.TestCase):
             patch.object(research, "get_tavily_client", return_value=tavily),
         ):
             result = run_research_pilot(
-                "Episode count?", language="fr-FR", output_dir=output
+                "Episode count?", language="fr-FR", output_dir=output, use_memory=False
             )
             self.assertEqual(result["language"], "fr")
             self.assertTrue(result["report_validated"])

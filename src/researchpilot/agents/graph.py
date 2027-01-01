@@ -1,36 +1,33 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import Any, Literal, TypedDict
+from typing import Any, Literal
 
 from langgraph.graph import END, START, StateGraph
 
 from researchpilot.agents.analyst import analysis_agent
+from researchpilot.agents.memory import recall_memory, save_memory
 from researchpilot.agents.researcher import research_agent
 from researchpilot.agents.runner import run_isolated
+from researchpilot.agents.state import ResearchPilotState
 from researchpilot.agents.writer import writer_agent
 from researchpilot.languages import SUPPORTED_LANGUAGES
 from researchpilot.tools.grounding import NoGroundedEvidence
+from researchpilot.tools.memory import merge_sources
 from researchpilot.tools.write import ReportWritingTools
-
-
-class ResearchPilotState(TypedDict):
-    query: str
-    language: str
-    research_output: str
-    sources: list[dict[str, Any]]
-    analysis_report: dict[str, Any]
-    writer_result: dict[str, Any]
 
 
 def run_researcher(state: ResearchPilotState) -> dict[str, Any]:
     """Run research and preserve its summary and source records."""
     try:
         result = research_agent(state["query"])
-
+        sources, added = merge_sources(
+            result.get("sources") or [], state["remembered_sources"]
+        )
         return {
+            "memory": {**state["memory"], "added_sources": added},
             "research_output": result.get("summary", ""),
-            "sources": result.get("sources") or [],
+            "sources": sources,
             "language": state.get("language") or result.get("language") or "en",
         }
     except Exception as exc:
@@ -96,14 +93,24 @@ def build_graph():
     """Build the complete ResearchPilot workflow."""
     builder = StateGraph(ResearchPilotState)
 
+    builder.add_node("memory_recall", recall_memory)
+    builder.add_node("memory_save", save_memory)
     builder.add_node("researcher", run_researcher)
     builder.add_node("analyst", run_analysis)
     builder.add_node("writer", run_writer)
 
-    builder.add_edge(START, "researcher")
+    builder.add_conditional_edges(
+        START,
+        lambda state: state["use_memory"],
+        {True: "memory_recall", False: "researcher"},
+    )
+    builder.add_edge("memory_recall", "researcher")
     builder.add_edge("researcher", "analyst")
     builder.add_edge("analyst", "writer")
-    builder.add_edge("writer", END)
+    builder.add_conditional_edges(
+        "writer", lambda state: state["use_memory"], {True: "memory_save", False: END}
+    )
+    builder.add_edge("memory_save", END)
 
     return builder.compile()
 
@@ -117,15 +124,16 @@ def _execute_graph(
 ) -> dict[str, Any]:
     """Run inside the supervised worker."""
     result = dict(initial_state)
+    steps = ["researcher", "analyst", "writer"]
+    if initial_state["use_memory"]:
+        steps = ["memory_recall", *steps, "memory_save"]
     if on_stage:
-        on_stage("researcher")
+        on_stage(steps[0])
     for stage in research_pilot_graph.stream(initial_state, stream_mode="updates"):
         for node, changes in stage.items():
             result.update(changes)
-            if on_stage and node == "researcher":
-                on_stage("analyst")
-            elif on_stage and node == "analyst":
-                on_stage("writer")
+            if on_stage and node in steps[:-1]:
+                on_stage(steps[steps.index(node) + 1])
     return result
 
 
@@ -136,6 +144,7 @@ def run_research_pilot(
     output_dir: str = "reports",
     *,
     on_stage: Callable[[str], None] | None = None,
+    use_memory: bool = True,
 ) -> dict[str, Any]:
     """Run research, analysis, and report generation."""
     if not query or not query.strip():
@@ -149,6 +158,9 @@ def run_research_pilot(
 
     initial_state: ResearchPilotState = {
         "query": query.strip(),
+        "use_memory": use_memory,
+        "remembered_sources": [],
+        "memory": {"status": "disabled", "matched_reports": 0, "added_sources": 0},
         "language": language,
         "research_output": "",
         "sources": [],
@@ -181,4 +193,5 @@ def run_research_pilot(
         "validation": validation,
         "report_validated": bool(validation.get("valid")),
         "export_path": export_path,
+        "memory": result["memory"],
     }

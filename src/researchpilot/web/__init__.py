@@ -44,6 +44,7 @@ def report_payload(result: dict[str, Any]) -> dict[str, Any]:
         "language": result["language"],
         "checked": factual["checked_claims"],
         "grounding": validation.get("grounding"),
+        "memory": result.get("memory"),
         "aligned": factual.get("scope_alignment"),
         "citations_ok": validation.get("citations", {}).get("valid"),
         "structure_ok": validation.get("structure", {}).get("valid"),
@@ -143,6 +144,9 @@ class Handler(BaseHTTPRequestHandler):
                 raise TypeError
             query = data.get("query")
             language = data.get("language")
+            use_memory = data.get("use_memory", True)
+            if not isinstance(use_memory, bool):
+                raise TypeError
             if not isinstance(query, str) or not 1 <= len(query.strip()) <= 2000:
                 raise ValueError
             if language is not None and language not in SUPPORTED_LANGUAGES:
@@ -173,6 +177,7 @@ class Handler(BaseHTTPRequestHandler):
                 language=language,
                 output_format=None,
                 on_stage=progress,
+                use_memory=use_memory,
             )
             self._send(result=report_payload(result))
         except BrokenPipeError, ConnectionResetError:
