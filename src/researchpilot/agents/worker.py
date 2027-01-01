@@ -5,6 +5,7 @@ import sys
 from contextlib import redirect_stdout
 
 from researchpilot.agents.graph import _execute_graph
+from researchpilot.tools.grounding import NoGroundedEvidence
 from researchpilot.utils import resilience
 
 
@@ -23,6 +24,8 @@ def main() -> None:
             result = _execute_graph(request["state"], lambda stage: emit(stage=stage))
             resilience.remaining()
             emit(result=result)
+        except NoGroundedEvidence:
+            emit(error="grounding")
         except Exception as exc:  # noqa: BLE001 - never transfer raw errors to the UI
             emit(error=resilience.failure_kind(exc))
 

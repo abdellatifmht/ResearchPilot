@@ -20,13 +20,19 @@ def prepare_sources(sources: list[dict[str, Any]]) -> tuple[str, list[dict[str, 
         raise RuntimeError("No source content could be retrieved for analysis.")
 
     by_url = {normalize_url(page["url"]): page["raw_content"] for page in pages}
-    readable = [entry for entry in registry if entry["normalized_url"] in by_url]
+    # Keep exactly what was shown to the analyst, indexed by the original ids.
+    # This registry is private to analysis and is never part of the public report.
+    readable = [
+        {**entry, "raw_content": by_url[entry["normalized_url"]]}
+        for entry in registry
+        if entry["normalized_url"] in by_url
+    ]
     if not readable:
         raise RuntimeError("Retrieved pages did not contain readable content.")
 
     sections = [
         f"SOURCE ID: {entry['id']}\nSOURCE URL: {entry['url']}\n"
-        f"SOURCE CONTENT:\n{by_url[entry['normalized_url']]}"
+        f"SOURCE CONTENT:\n{entry['raw_content']}"
         for entry in readable
     ]
     return "\n\n---\n\n".join(sections), readable

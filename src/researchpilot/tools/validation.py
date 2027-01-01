@@ -35,26 +35,17 @@ def _claim_payload(
 
 
 def _evidence_payload(analysis: dict[str, Any]) -> list[dict[str, Any]]:
-    """Extract atomic facts and their evidence for the validator."""
-    raw_facts = analysis.get("atomic_facts") or analysis.get("findings") or []
-    if not isinstance(raw_facts, list):
+    """Keep the analyst's proposed statements out of the validator's evidence."""
+    facts = analysis.get("atomic_facts") or analysis.get("findings") or []
+    if not isinstance(facts, list):
         return []
-
-    evidence: list[dict[str, Any]] = []
-    for fact in raw_facts:
-        if not isinstance(fact, dict) or not str(fact.get("evidence") or "").strip():
-            continue
-        evidence.append(
-            {
-                "statement": fact.get("statement") or fact.get("claim") or "",
-                "evidence": fact.get("evidence") or "",
-                "source_ids": fact.get("source_ids") or [],
-                "source_urls": fact.get("source_urls") or [],
-                "category": fact.get("category") or fact.get("theme") or "",
-                "confidence": fact.get("confidence") or "medium",
-            }
-        )
-    return evidence
+    return [
+        {"evidence": fact["evidence"], "source_ids": fact.get("source_ids") or []}
+        for fact in facts
+        if isinstance(fact, dict)
+        and isinstance(fact.get("evidence"), str)
+        and fact["evidence"].strip()
+    ]
 
 
 def prepare_claims(

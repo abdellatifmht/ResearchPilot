@@ -93,6 +93,12 @@ def _print_result(result: dict[str, Any]) -> None:
     else:
         print("No source summaries available.")
 
+    if grounding := analysis_report.get("grounding"):
+        print(
+            f"\nSource matching: {grounding['kept_facts']} facts with matching excerpts, "
+            f"{grounding['discarded_facts']} discarded, "
+            f"{grounding['removed_attributions']} extra source references removed."
+        )
     atomic_facts = analysis_report.get("atomic_facts", [])
     if atomic_facts:
         print("\nAtomic Facts:")

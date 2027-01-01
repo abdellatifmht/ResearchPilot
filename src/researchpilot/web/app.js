@@ -224,6 +224,24 @@ function renderChecks(item) {
     return;
   }
 
+  if (item.grounding) {
+    const { kept_facts, discarded_facts, removed_attributions } = item.grounding;
+    const matched = kept_facts === 1
+      ? "Un fait repose sur un extrait retrouvé dans la source citée."
+      : `${kept_facts} faits reposent sur des extraits retrouvés dans les sources citées.`;
+    panel.append(el("p", matched));
+    if (discarded_facts) {
+      panel.append(el("p", discarded_facts === 1
+        ? "Un fait a été écarté faute d’extrait correspondant."
+        : `${discarded_facts} faits ont été écartés faute d’extrait correspondant.`));
+    }
+    if (removed_attributions) {
+      panel.append(el("p", removed_attributions === 1
+        ? "Une référence sans extrait correspondant a été retirée."
+        : `${removed_attributions} références sans extrait correspondant ont été retirées.`));
+    }
+  }
+
   const count = item.checked;
   panel.append(
     el(

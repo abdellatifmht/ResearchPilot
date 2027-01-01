@@ -18,6 +18,7 @@ class ResearchFailure(RuntimeError):
     def __init__(self, stage: str, kind: str):
         self.kind = kind
         message = {
+            "grounding": "No evidence excerpts matched the cited pages. Try a more specific question.",
             "network": "Service unreachable or request timed out.",
             "temporary": "Service temporarily unavailable.",
             "auth": "Check provider credentials and permissions.",

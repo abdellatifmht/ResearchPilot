@@ -132,6 +132,10 @@ class WorkflowTests(unittest.TestCase):
             )
             self.assertEqual(result["language"], "fr")
             self.assertTrue(result["report_validated"])
+            self.assertEqual(
+                result["validation"]["grounding"],
+                {"kept_facts": 1, "discarded_facts": 0, "removed_attributions": 0},
+            )
             self.assertEqual(len(result["sources"]), 1)
             pause.assert_called_once_with(2)
             self.assertEqual(analysis_model.invoke.call_count, 2)

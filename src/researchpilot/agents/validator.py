@@ -26,6 +26,9 @@ For each claim, decide whether the supplied evidence explicitly supports it.
 
 STRICT RULES:
 - Use only evidence linked to the source ids cited by each claim.
+- The excerpts may be in another language. Check the meaning, including
+  negations, units and qualifications. A literal match alone cannot establish
+  that the excerpt supports the claim. Source metadata is not evidence.
 - Do not use pretrained knowledge or external facts.
 - A claim is supported only when the evidence explicitly confirms its important
   details: names, roles, dates, numbers, and relationships.

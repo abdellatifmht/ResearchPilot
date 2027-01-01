@@ -39,7 +39,7 @@ def _report(
                 category="Series",
                 source_urls=source_urls if source_urls is not None else [source_url],
                 source_ids=source_ids or [],
-                evidence="The source states the series has five episodes.",
+                evidence="The series has five episodes.",
                 confidence="high",
             )
         ],
