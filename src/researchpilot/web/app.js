@@ -224,6 +224,28 @@ function renderChecks(item) {
     return;
   }
 
+  if (item.coverage) {
+    const { topics, followup, target } = item.coverage;
+    const mode = { brief: "Synthétique", standard: "Standard", deep: "Approfondi" }[item.depth];
+    panel.append(el("h3", "Couverture du sujet · " + mode));
+    const messages = {
+      completed: "La recherche complémentaire a permis d’analyser de nouvelles pages.",
+      unavailable: "La recherche complémentaire a échoué. Le rapport utilise les premiers résultats.",
+      no_new_sources: "La recherche complémentaire n’a trouvé aucune nouvelle source exploitable.",
+    };
+    if (messages[followup]) panel.append(el("p", messages[followup]));
+    panel.append(el("p", `L’analyse vise ${target} faits distincts par thème. La couverture indique si un paragraphe étayé répond à la question.`));
+    const list = el("ul");
+    for (const topic of topics) {
+      const status = topic.covered === true ? "Réponse étayée"
+        : topic.covered === false ? "Sans réponse étayée" : "Couverture non évaluée";
+      const row = el("li");
+      const question = el("bdi", topic.question);
+      row.append(question, ` — ${topic.facts} fait${topic.facts > 1 ? "s" : ""} · ${status}`);
+      list.append(row);
+    }
+    panel.append(list);
+  }
   if (item.memory) {
     const { status, matched_reports, added_sources } = item.memory;
     const labels = {
@@ -326,7 +348,9 @@ function showResult(item) {
     : item.validated
       ? "Vérification réussie"
       : "Rapport à vérifier";
-  $("verdict").classList.toggle("warning", !item.validated && !item.example);
+  const incomplete = item.coverage?.topics.some((topic) => topic.covered === false);
+  if (incomplete) $("verdict").textContent += " · Couverture partielle";
+  $("verdict").classList.toggle("warning", incomplete || (!item.validated && !item.example));
   $("report").replaceChildren();
   $("report").lang = item.language || "fr";
   $("report").dir = item.language === "ar" ? "rtl" : "auto";
@@ -384,7 +408,8 @@ $("example").onclick = $("preview").onclick = () => {
 };
 
 function stage(name) {
-  const index = ["memory_recall", "researcher", "analyst", "writer", "memory_save"].indexOf(name);
+  const index = ["memory_recall", "researcher", "analyst", "supplement", "writer", "memory_save"].indexOf(name);
+  if (name === "supplement") $("supplement").hidden = false;
   document.querySelectorAll("#progress li").forEach((li, i) => {
     li.className = i < index ? "done" : i === index ? "active" : "";
   });
@@ -413,6 +438,7 @@ $("search").onsubmit = async (e) => {
   view("progress");
   $("progress").querySelector("p").textContent = query;
   const useMemory = $("memory").checked;
+  $("supplement").hidden = true;
   document.querySelectorAll("#progress [data-memory]").forEach((li) => (li.hidden = !useMemory));
   stage(useMemory ? "memory_recall" : "researcher");
   let message = "Connexion interrompue. Vérifiez que le serveur local fonctionne puis réessayez.";
@@ -420,7 +446,7 @@ $("search").onsubmit = async (e) => {
     const response = await fetch("/api/research", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ query, language: $("language").value || null, use_memory: useMemory }),
+      body: JSON.stringify({ query, language: $("language").value || null, use_memory: useMemory, depth: $("depth").value }),
     });
     const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
     let buffer = "";

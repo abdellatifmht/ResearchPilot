@@ -11,6 +11,7 @@ from typing import Any
 
 from researchpilot.agents.graph import run_research_pilot
 from researchpilot.agents.runner import ResearchFailure
+from researchpilot.depth import PROFILES
 from researchpilot.languages import SUPPORTED_LANGUAGES
 from researchpilot.utils.resilience import failure_kind
 
@@ -34,6 +35,8 @@ def report_payload(result: dict[str, Any]) -> dict[str, Any]:
     factual = validation["factual"]
     return {
         "query": result["query"],
+        "depth": result["depth"],
+        "coverage": validation.get("coverage"),
         "report": result["report"],
         "validated": result["report_validated"],
         "sources": [
@@ -71,6 +74,7 @@ def failure_message(exc: Exception, stage: str) -> str:
     return {
         "researcher": "La recherche n’a pas abouti. Vérifiez vos accès et précisez votre question.",
         "analyst": "L’analyse des sources a échoué. Essayez une question plus ciblée ou d’autres sources.",
+        "supplement": "La recherche complémentaire a échoué. Essayez une question plus ciblée.",
         "writer": "La rédaction du rapport a échoué. Vérifiez les quotas et réessayez.",
     }.get(stage, "Recherche interrompue. Vérifiez vos accès et réessayez.")
 
@@ -144,6 +148,9 @@ class Handler(BaseHTTPRequestHandler):
                 raise TypeError
             query = data.get("query")
             language = data.get("language")
+            depth = data.get("depth", "standard")
+            if not isinstance(depth, str) or depth not in PROFILES:
+                raise ValueError
             use_memory = data.get("use_memory", True)
             if not isinstance(use_memory, bool):
                 raise TypeError
@@ -153,7 +160,9 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError
         except ValueError, TypeError:
             self._headers("application/json", 400)
-            self._send(error="Vérifiez votre question et la langue du rapport.")
+            self._send(
+                error="Vérifiez la question, la langue et la profondeur du rapport."
+            )
             return
         if missing_keys():
             self._headers("application/json", 503)
@@ -178,6 +187,7 @@ class Handler(BaseHTTPRequestHandler):
                 output_format=None,
                 on_stage=progress,
                 use_memory=use_memory,
+                depth=depth,
             )
             self._send(result=report_payload(result))
         except BrokenPipeError, ConnectionResetError:

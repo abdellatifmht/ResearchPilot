@@ -121,9 +121,10 @@ def search_reports(question: str, language: str | None = None) -> list[dict[str,
 
 
 def merge_sources(
-    fresh: list[dict[str, Any]], remembered: list[dict[str, str]]
+    fresh: list[dict[str, Any]], remembered: list[dict[str, str]], *, limit: int = 20
 ) -> tuple[list[dict[str, Any]], int]:
-    """Reserve up to three of the twenty page slots for distinct prior URLs."""
+    """Reserve up to three initial page slots for distinct prior URLs."""
+    fresh = fresh[:limit]
     seen = {normalize_url(entry["url"]) for entry in fresh}
     extra = []
     for source in remembered:
@@ -141,4 +142,4 @@ def merge_sources(
         extra.append({"url": url, "title": title})
         if len(extra) == MAX_SOURCES:
             break
-    return fresh[: 20 - len(extra)] + extra, len(extra)
+    return fresh[: limit - len(extra)] + extra, len(extra)

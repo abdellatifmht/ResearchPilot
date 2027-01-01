@@ -11,22 +11,34 @@ from researchpilot.agents.researcher import research_agent
 from researchpilot.agents.runner import run_isolated
 from researchpilot.agents.state import ResearchPilotState
 from researchpilot.agents.writer import writer_agent
+from researchpilot.depth import PROFILES
 from researchpilot.languages import SUPPORTED_LANGUAGES
+from researchpilot.tools.analysis import UnreadableSources
+from researchpilot.tools.citations import build_source_registry
+from researchpilot.tools.coverage import evidence_gaps, fact_counts
 from researchpilot.tools.grounding import NoGroundedEvidence
 from researchpilot.tools.memory import merge_sources
+from researchpilot.tools.research import ResearchError, additional_sources
 from researchpilot.tools.write import ReportWritingTools
+from researchpilot.utils.resilience import failure_kind
 
 
 def run_researcher(state: ResearchPilotState) -> dict[str, Any]:
     """Run research and preserve its summary and source records."""
     try:
-        result = research_agent(state["query"])
+        result = research_agent(
+            state["query"], depth=state["depth"], language=state["language"]
+        )
+        profile = PROFILES[state["depth"]]
         sources, added = merge_sources(
-            result.get("sources") or [], state["remembered_sources"]
+            result.get("sources") or [],
+            state["remembered_sources"],
+            limit=20 - 2 * profile.followup_queries,
         )
         return {
             "memory": {**state["memory"], "added_sources": added},
             "research_output": result.get("summary", ""),
+            "plan": result.get("plan", []),
             "sources": sources,
             "language": state.get("language") or result.get("language") or "en",
         }
@@ -38,19 +50,33 @@ def run_analysis(state: ResearchPilotState) -> dict[str, Any]:
     """Analyze the collected sources in the requested language."""
     sources = state.get("sources") or []
 
-    if not sources:
-        raise ValueError(
-            "Analysis cannot proceed because the researcher returned no sources."
-        )
-
+    profile = PROFILES[state["depth"]]
     try:
+        if not sources:
+            raise UnreadableSources("The researcher returned no sources.")
         result = analysis_agent(
             sources,
             user_query=state["query"],
             language=state.get("language", "en"),
+            depth=state["depth"],
+            plan=state["plan"],
         )
+        gaps = (
+            evidence_gaps(
+                state["plan"], result.get("atomic_facts", []), profile.facts_per_topic
+            )
+            if state["plan"]
+            else []
+        )
+        return {"analysis_report": result, "gaps": gaps[: profile.followup_queries]}
 
-        return {"analysis_report": result}
+    except UnreadableSources:
+        if not state["plan"]:
+            raise
+        return {
+            "analysis_report": {},
+            "gaps": state["plan"][: profile.followup_queries],
+        }
 
     except NoGroundedEvidence:
         raise
@@ -58,10 +84,49 @@ def run_analysis(state: ResearchPilotState) -> dict[str, Any]:
         raise RuntimeError("Analysis stage failed.") from exc
 
 
+def run_supplement(state: ResearchPilotState) -> dict[str, Any]:
+    """One pass over new pages only. Preserve the first batch and its ids."""
+    sources = state["sources"]
+    previous = state["analysis_report"]
+    try:
+        extra = additional_sources(
+            [item["question"] for item in state["gaps"]], sources
+        )
+        if not extra:
+            return {"followup": "no_new_sources"}
+        combined = sources + extra
+        batch = build_source_registry(combined)[len(sources) :]
+        result = analysis_agent(
+            batch,
+            user_query=state["query"],
+            language=state["language"],
+            plan=state["plan"],
+            depth=state["depth"],
+        )
+    except Exception as exc:
+        kind = failure_kind(exc)
+        if kind in {"deadline", "quota", "auth"}:
+            raise
+        if previous.get("atomic_facts") and (
+            isinstance(exc, (UnreadableSources, ResearchError))
+            or kind in {"temporary", "network", "rate"}
+        ):
+            return {"followup": "unavailable"}
+        raise
+    if previous:
+        for key in ("atomic_facts", "source_summaries", "contradictions"):
+            result[key] = previous[key] + result[key]
+        for key, count in previous["grounding"].items():
+            result["grounding"][key] += count
+    return {"sources": combined, "analysis_report": result, "followup": "completed"}
+
+
 def run_writer(state: ResearchPilotState) -> dict[str, Any]:
     """Generate and validate the final report."""
     sources = state.get("sources") or []
     analysis = state.get("analysis_report") or {}
+    if state["plan"] and not analysis.get("atomic_facts"):
+        raise NoGroundedEvidence("No evidence excerpts matched the cited pages.")
 
     if not sources:
         raise ValueError(
@@ -79,6 +144,8 @@ def run_writer(state: ResearchPilotState) -> dict[str, Any]:
             sources=sources,
             language=state.get("language", "en"),
             user_query=state["query"],
+            plan=state["plan"],
+            depth=state["depth"],
             # Only the parent may publish an export after a successful run.
             output_format=None,
         )
@@ -97,6 +164,7 @@ def build_graph():
     builder.add_node("memory_save", save_memory)
     builder.add_node("researcher", run_researcher)
     builder.add_node("analyst", run_analysis)
+    builder.add_node("supplement", run_supplement)
     builder.add_node("writer", run_writer)
 
     builder.add_conditional_edges(
@@ -106,7 +174,12 @@ def build_graph():
     )
     builder.add_edge("memory_recall", "researcher")
     builder.add_edge("researcher", "analyst")
-    builder.add_edge("analyst", "writer")
+    builder.add_conditional_edges(
+        "analyst",
+        lambda state: bool(state["gaps"]),
+        {True: "supplement", False: "writer"},
+    )
+    builder.add_edge("supplement", "writer")
     builder.add_conditional_edges(
         "writer", lambda state: state["use_memory"], {True: "memory_save", False: END}
     )
@@ -132,6 +205,8 @@ def _execute_graph(
     for stage in research_pilot_graph.stream(initial_state, stream_mode="updates"):
         for node, changes in stage.items():
             result.update(changes)
+            if node == "analyst" and result["gaps"]:
+                steps.insert(steps.index("writer"), "supplement")
             if on_stage and node in steps[:-1]:
                 on_stage(steps[steps.index(node) + 1])
     return result
@@ -145,10 +220,13 @@ def run_research_pilot(
     *,
     on_stage: Callable[[str], None] | None = None,
     use_memory: bool = True,
+    depth: str = "standard",
 ) -> dict[str, Any]:
     """Run research, analysis, and report generation."""
     if not query or not query.strip():
         raise ValueError("Research query cannot be empty.")
+    if not isinstance(depth, str) or depth not in PROFILES:
+        raise ValueError("Unsupported report depth. Choose brief, standard or deep.")
 
     language = (language or "").strip().lower().replace("_", "-").split("-")[0]
     if language and language not in SUPPORTED_LANGUAGES:
@@ -158,6 +236,10 @@ def run_research_pilot(
 
     initial_state: ResearchPilotState = {
         "query": query.strip(),
+        "depth": depth,
+        "plan": [],
+        "gaps": [],
+        "followup": "not_needed",
         "use_memory": use_memory,
         "remembered_sources": [],
         "memory": {"status": "disabled", "matched_reports": 0, "added_sources": 0},
@@ -173,6 +255,17 @@ def run_research_pilot(
     validation = writer_result.get("validation", {})
     if "grounding" in result["analysis_report"]:
         validation["grounding"] = result["analysis_report"]["grounding"]
+    if result["plan"]:
+        counts = fact_counts(result["plan"], result["analysis_report"]["atomic_facts"])
+        assessed = validation.get("factual", {}).get("coverage", [None] * len(counts))
+        validation["coverage"] = {
+            "followup": result["followup"],
+            "target": PROFILES[depth].facts_per_topic,
+            "topics": [
+                {**topic, "facts": counts[topic["heading"]], "covered": covered}
+                for topic, covered in zip(result["plan"], assessed, strict=True)
+            ],
+        }
     export_path = None
     if output_format is not None:
         try:
@@ -184,6 +277,7 @@ def run_research_pilot(
 
     return {
         "query": result["query"],
+        "depth": depth,
         "language": result["language"],
         "research_output": result["research_output"],
         "sources": result["sources"],

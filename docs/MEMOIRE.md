@@ -28,7 +28,8 @@ MiniLM est téléchargé lors de la première vectorisation, puis utilisé local
    En mode automatique, toutes les langues sont admissibles.
 2. **Collecte.** Le chercheur continue d’interroger le Web. Jusqu’à trois URL
    distinctes provenant des rapports retrouvés peuvent rejoindre les nouvelles
-   sources, dans la limite de vingt pages au total.
+   sources, dans la limite de vingt pages au total. Cette limite inclut
+   les pages réservées à la recherche complémentaire selon la profondeur choisie.
 3. **Analyse et vérification.** Tavily extrait à nouveau les pages. Les anciens
    paragraphes et les anciennes preuves restent hors du contexte de rédaction.
    Les [contrôles des extraits](CORRECTIF_CITATIONS.md) et la validation
@@ -36,7 +37,9 @@ MiniLM est téléchargé lors de la première vectorisation, puis utilisé local
 4. **Enregistrement.** Le rapport doit avoir passé les contrôles, contenir
    des références citées et reposer sur des extraits retrouvés. Un nouveau
    rapport validé remplace le précédent pour la même question et la même
-   langue. Les différences de casse et d’espacement sont ignorées.
+   langue, même si la profondeur choisie change. Les différences de casse
+   et d’espacement sont ignorées. La couverture partielle d’un sujet ne bloque
+   pas à elle seule l’enregistrement d’un rapport validé.
 
 L’onglet **Vérification** et le champ Python `result["memory"]` donnent le
 nombre de rapports retrouvés et d’URL ajoutées à l’analyse. Une URL ajoutée

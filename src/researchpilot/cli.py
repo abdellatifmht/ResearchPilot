@@ -4,6 +4,7 @@ import sys
 from typing import Any
 
 from .agents.graph import run_research_pilot
+from .depth import PROFILES
 from .languages import SUPPORTED_LANGUAGES
 from .tools.memory import search_reports
 from .utils.resilience import DeadlineExceeded
@@ -20,6 +21,12 @@ def main(argv: list[str] | None = None) -> int:
         "--language",
         choices=sorted(SUPPORTED_LANGUAGES),
         help="Report language (default: auto-detect)",
+    )
+    parser.add_argument(
+        "--depth",
+        choices=tuple(PROFILES),
+        default="standard",
+        help="Report depth (default: standard). Word targets depend on available evidence.",
     )
     parser.add_argument(
         "--output-dir", default="reports", help="Directory for research_report.md"
@@ -77,6 +84,7 @@ def main(argv: list[str] | None = None) -> int:
             output_format=None if args.no_export else "markdown",
             output_dir=args.output_dir,
             use_memory=not args.no_memory,
+            depth=args.depth,
         )
     except EOFError, KeyboardInterrupt:
         return 130
@@ -153,6 +161,13 @@ def _print_result(result: dict[str, Any]) -> None:
         print("\nNo contradictions available.")
 
     validation = result.get("validation") or {}
+    if coverage := validation.get("coverage"):
+        print(f"\nDepth: {result['depth']} | Follow-up: {coverage['followup']}")
+        for topic in coverage["topics"]:
+            status = {True: "covered", False: "not covered", None: "not assessed"}[
+                topic["covered"]
+            ]
+            print(f"- {topic['heading']} ({topic['facts']} facts, {status})")
     status = "passed" if result.get("report_validated") else "not passed"
     print(f"\nValidation: {status}")
     factual = validation.get("factual") or {}

@@ -31,7 +31,7 @@ def _contains(page: str, excerpt: str) -> bool:
 
 
 def ground_report(
-    report: AnalysisReport, registry: list[dict[str, Any]]
+    report: AnalysisReport, registry: list[dict[str, Any]], *, allow_empty: bool = False
 ) -> GroundedAnalysis:
     """Check each normalized source id independently. Never reassign a quote."""
     pages = {entry["id"]: _normalize(entry["raw_content"]) for entry in registry}
@@ -58,7 +58,7 @@ def ground_report(
             )
         )
 
-    if not kept:
+    if not kept and not allow_empty:
         raise NoGroundedEvidence("No evidence excerpts matched the cited pages.")
 
     return GroundedAnalysis(

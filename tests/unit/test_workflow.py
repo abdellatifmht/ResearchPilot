@@ -113,7 +113,14 @@ class WorkflowTests(unittest.TestCase):
             )
             for ok, reason in [(False, "Wrong count"), (True, "Supported")]
         ]
+        planning_model = Mock()
+        planning_model.invoke.return_value = {
+            "topics": [
+                {"heading": "Série", "question": "Nombre d’épisodes de la série ?"}
+            ]
+        }
         model.with_structured_output.side_effect = {
+            schemas.ResearchPlan: planning_model,
             schemas.AnalysisReport: analysis_model,
             schemas.ReportDraft: writing_model,
             schemas.FactualValidationReport: validation_model,
@@ -139,7 +146,10 @@ class WorkflowTests(unittest.TestCase):
             self.assertEqual(len(result["sources"]), 1)
             pause.assert_called_once_with(2)
             self.assertEqual(analysis_model.invoke.call_count, 2)
-            self.assertEqual(tavily.search.call_count, 3)
+            self.assertEqual(tavily.search.call_count, 4)
+            self.assertEqual(
+                result["validation"]["coverage"]["followup"], "no_new_sources"
+            )
             tavily.extract.assert_called_once_with([URL], timeout=ANY)
             self.assertIn(
                 "Episode count?", analysis_model.invoke.call_args.args[0][-1].content
