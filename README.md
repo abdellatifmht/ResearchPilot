@@ -4,6 +4,8 @@ ResearchPilot turns a question into a Markdown report with numbered citations.
 It uses LangGraph to coordinate web research through Tavily and structured
 analysis, writing and factual review through Gemini.
 
+See the [changelog in French](CHANGELOG.md) for features, fixes and migration notes.
+
 ## Quick start
 
 Install [uv](https://docs.astral.sh/uv/) and run these commands from the project root.
@@ -56,6 +58,42 @@ Omit the question for an interactive prompt. The report language defaults to
 the language detected by the researcher. The default destination is
 `reports/research_report.md`. A later run in the same directory replaces this
 file. Use a separate directory for each report you want to keep.
+
+## Local research memory
+
+The Memory Manager is enabled by default. It stores the question, validated
+Markdown report, cited titles and URLs, language and timestamp in a local
+ChromaDB collection. A new validated answer to the same question in the same
+language replaces the previous one. Reports flagged for review are skipped.
+
+ChromaDB embeds questions locally with MiniLM. The first embedding requires
+a one-time model download of about 79 MiB. No Chroma server or additional
+API key is needed. From the same working directory, try the following commands.
+
+```sh
+uv run --locked researchpilot --language fr "Arbres et chaleur en ville"
+uv run --locked researchpilot --recall "Chaleur en ville et arbres"
+uv run --locked researchpilot --no-memory --no-export "Urban forestry"
+```
+
+- `--recall` prints up to three saved reports with their dates. It works
+  without Gemini or Tavily keys. Use `--language fr` to filter by report language.
+- Normal searches still collect fresh sources. Up to three additional URLs
+  from related reports can enter the twenty-page analysis budget. They go
+  through extraction, grounding and factual review again. The saved report
+  text is never passed to the agents as evidence.
+- Uncheck **Mémoire locale** in the web form or use `--no-memory` to skip both
+  reading and writing. In Python use `run_research_pilot(query, use_memory=False)`.
+  The result includes `memory.status`, `memory.matched_reports` and
+  `memory.added_sources`. The Verification tab displays the same information.
+- The default database lives under `.researchpilot/chroma/` in the current
+  working directory and is ignored by Git. Set `RESEARCHPILOT_MEMORY_DIR`
+  to a private absolute path to share it across working directories.
+  The database persists after browser history is cleared and is shared by
+  users with access to that directory. The `--no-export` flag only disables
+  the standalone Markdown file.
+
+See the [French memory guide](docs/MEMOIRE.md) for matching criteria and storage details.
 
 ## Time limits and retries
 
@@ -113,6 +151,7 @@ result = run_research_pilot("Urban trees and heat", language="fr", output_format
 print(result["report"])
 print(result["report_validated"])
 print(result["validation"]["grounding"])
+print(result["memory"])
 print(result["validation"]["factual"]["unsupported_claims"])
 ```
 
@@ -124,6 +163,9 @@ The tools handle provider requests and data processing.
 - [agents/graph.py](src/researchpilot/agents/graph.py) runs research, analysis
   and writing in order. The researcher runs its own tool loop. The writer
   requests factual review and can revise the draft once.
+- [agents/memory.py](src/researchpilot/agents/memory.py) handles recall before
+  research and saving after validation. [tools/memory.py](src/researchpilot/tools/memory.py)
+  handles vector search, persistence and source deduplication.
 - [tools/research.py](src/researchpilot/tools/research.py) registers the four
   Tavily tools. [tools/analysis.py](src/researchpilot/tools/analysis.py) prepares
   pages for analysis and checks source identifiers.

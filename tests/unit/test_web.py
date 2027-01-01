@@ -69,6 +69,7 @@ class InterfaceTests(unittest.TestCase):
                 {},
                 {"query": " "},
                 {"query": "x" * 2001},
+                {"query": "x", "use_memory": "false"},
                 {**query, "language": "xx"},
             ):
                 self.assertEqual(self.request(data=data)[0], 400)
@@ -158,7 +159,9 @@ class InterfaceTests(unittest.TestCase):
             ),
             patch.object(graph, "writer_agent", return_value=draft) as writer,
         ):
-            status, body = self.request(data={"query": "  test  ", "language": "fr"})
+            status, body = self.request(
+                data={"query": "  test  ", "language": "fr", "use_memory": False}
+            )
         self.assertEqual(status, 200)
         self.assertIsNone(writer.call_args.kwargs["output_format"])
         self.assertEqual(writer.call_args.kwargs["language"], "fr")
@@ -168,6 +171,7 @@ class InterfaceTests(unittest.TestCase):
         )
         result = last["result"]
         self.assertEqual(result["query"], "test")
+        self.assertEqual(result["memory"]["status"], "disabled")
         self.assertEqual(result["grounding"]["discarded_facts"], 2)
         self.assertNotIn("private evidence", body)
         self.assertEqual(result["report"], "# Rapport")

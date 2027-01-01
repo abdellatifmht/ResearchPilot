@@ -252,7 +252,7 @@ worker.main()
             TemporaryDirectory() as output,
         ):
             result = run_research_pilot(
-                "Énergie", output_dir=output, on_stage=stages.append
+                "Énergie", output_dir=output, on_stage=stages.append, use_memory=False
             )
             self.assertEqual(stages, ["researcher", "analyst", "writer"])
             self.assertTrue(result["report_validated"])
@@ -265,7 +265,10 @@ worker.main()
         stages = []
         with self.assertRaises(runner.ResearchFailure) as error:
             run_research_pilot(
-                "private input", output_format=None, on_stage=stages.append
+                "private input",
+                output_format=None,
+                on_stage=stages.append,
+                use_memory=False,
             )
         self.assertEqual(stages, ["researcher"])
         self.assertNotIn("private input", str(error.exception))

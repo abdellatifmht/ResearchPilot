@@ -5,6 +5,7 @@ from typing import Any
 
 from .agents.graph import run_research_pilot
 from .languages import SUPPORTED_LANGUAGES
+from .tools.memory import search_reports
 from .utils.resilience import DeadlineExceeded
 
 
@@ -28,7 +29,33 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Print the report without writing a file",
     )
+    memory_options = parser.add_mutually_exclusive_group()
+    memory_options.add_argument(
+        "--no-memory",
+        action="store_true",
+        help="Skip reading and saving local research memory",
+    )
+    memory_options.add_argument(
+        "--recall",
+        action="store_true",
+        help="Show related saved reports without running a new search",
+    )
     args = parser.parse_args(argv)
+    if args.recall:
+        if not args.query or not args.query.strip():
+            parser.error("--recall requires a question")
+        try:
+            matches = search_reports(args.query, args.language)
+        except Exception:  # noqa: BLE001 - keep database errors private
+            print("Local research memory is unavailable.", file=sys.stderr)
+            return 1
+        if not matches:
+            print("No related reports in local memory.")
+        for match in matches:
+            print(
+                f"Saved {match['saved_at']} | {match['question']}\n{match['report']}\n"
+            )
+        return 0
     missing = [
         name
         for name in ("GEMINI_API_KEY", "TAVILY_API_KEY")
@@ -49,6 +76,7 @@ def main(argv: list[str] | None = None) -> int:
             language=args.language,
             output_format=None if args.no_export else "markdown",
             output_dir=args.output_dir,
+            use_memory=not args.no_memory,
         )
     except EOFError, KeyboardInterrupt:
         return 130
@@ -69,6 +97,10 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _print_result(result: dict[str, Any]) -> None:
+    if memory := result.get("memory"):
+        print(
+            f"Memory: {memory['status']} | {memory.get('matched_reports', 0)} related reports | {memory['added_sources']} prior sources submitted for extraction"
+        )
     print("Research Agent Result:")
     print(result.get("research_output", ""))
     print("\nSources:")
