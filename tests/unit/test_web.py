@@ -71,6 +71,8 @@ class InterfaceTests(unittest.TestCase):
                 {"query": "x" * 2001},
                 {"query": "x", "use_memory": "false"},
                 {**query, "language": "xx"},
+                {**query, "depth": "unbounded"},
+                {**query, "depth": []},
             ):
                 self.assertEqual(self.request(data=data)[0], 400)
             run.assert_not_called()
@@ -160,17 +162,24 @@ class InterfaceTests(unittest.TestCase):
             patch.object(graph, "writer_agent", return_value=draft) as writer,
         ):
             status, body = self.request(
-                data={"query": "  test  ", "language": "fr", "use_memory": False}
+                data={
+                    "query": "  test  ",
+                    "language": "fr",
+                    "use_memory": False,
+                    "depth": "deep",
+                }
             )
         self.assertEqual(status, 200)
         self.assertIsNone(writer.call_args.kwargs["output_format"])
         self.assertEqual(writer.call_args.kwargs["language"], "fr")
+        self.assertEqual(writer.call_args.kwargs["depth"], "deep")
         *steps, last = [json.loads(line) for line in body.splitlines()]
         self.assertEqual(
             [step["stage"] for step in steps], ["researcher", "analyst", "writer"]
         )
         result = last["result"]
         self.assertEqual(result["query"], "test")
+        self.assertEqual(result["depth"], "deep")
         self.assertEqual(result["memory"]["status"], "disabled")
         self.assertEqual(result["grounding"]["discarded_facts"], 2)
         self.assertNotIn("private evidence", body)

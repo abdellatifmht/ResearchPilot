@@ -5,6 +5,10 @@ from typing import Any, TypedDict
 
 class ResearchPilotState(TypedDict):
     query: str
+    depth: str
+    plan: list[dict[str, str]]
+    gaps: list[dict[str, str]]
+    followup: str
     language: str
     research_output: str
     sources: list[dict[str, Any]]

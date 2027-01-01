@@ -154,7 +154,9 @@ def source_records(content: Any) -> list[dict[str, Any]]:
     return []
 
 
-def _readable_pages(response: dict[str, Any]) -> list[dict[str, str]]:
+def _readable_pages(
+    response: dict[str, Any], limit: int = PAGE_CONTENT_LIMIT
+) -> list[dict[str, str]]:
     pages = []
     for page in response.get("results") or []:
         if not isinstance(page, dict):
@@ -166,14 +168,34 @@ def _readable_pages(response: dict[str, Any]) -> list[dict[str, str]]:
             and isinstance(content, str)
             and content.strip()
         ):
-            pages.append(
-                {"url": url.strip(), "raw_content": content[:PAGE_CONTENT_LIMIT]}
-            )
+            pages.append({"url": url.strip(), "raw_content": content[:limit]})
     return pages
 
 
 class ResearchError(RuntimeError):
     """Raised when a topic cannot be researched."""
+
+
+def additional_sources(
+    queries: list[str], sources: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """Keep up to two new URLs per gap within the overall twenty-page budget."""
+    seen = {normalize_url(item["url"]) for item in sources}
+    extra = []
+    for query in queries:
+        if len(seen) >= 20:
+            break
+        results = filter_sources(tavily_tools.web_search(query))
+        added = 0
+        for item in results:
+            key = normalize_url(item["url"])
+            if key not in seen:
+                seen.add(key)
+                extra.append(item)
+                added += 1
+            if added == 2 or len(seen) >= 20:
+                break
+    return extra
 
 
 class TavilySearchTools:
@@ -248,6 +270,10 @@ class TavilySearchTools:
 
     def extract_page_content(self, urls: list[str]) -> dict[str, Any]:
         """Extract readable content from the first 20 distinct web URLs."""
+        return self.read_pages(urls, PAGE_CONTENT_LIMIT)
+
+    def read_pages(self, urls: list[str], limit: int) -> dict[str, Any]:
+        """Apply the analyst's page budget outside the model-callable tool."""
         valid_urls = list(dict.fromkeys(url.strip() for url in urls if url.strip()))
         if not valid_urls:
             raise ValueError("At least one non-empty URL is required.")
@@ -255,7 +281,7 @@ class TavilySearchTools:
             page_contents = call_api(get_tavily_client().extract, valid_urls[:20])
 
             return {
-                "results": _readable_pages(page_contents),
+                "results": _readable_pages(page_contents, limit),
                 "failed_results": page_contents.get("failed_results", []),
             }
 

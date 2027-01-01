@@ -297,10 +297,21 @@ textarea::placeholder {
 }
 .tools {
   display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
   align-items: center;
   justify-content: space-between;
   padding-top: 15px;
   border-top: 1px solid #e9eeeb;
+}
+#depth-note {
+  margin: 12px 0 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.tools .depth-option select {
+  max-width: 100%;
 }
 .tools label {
   display: flex;
@@ -634,6 +645,12 @@ article small {
   }
 }
 @media (max-width: 670px) {
+  .tools .primary {
+    width: 100%;
+  }
+  .tools .depth-option {
+    max-width: 100%;
+  }
   main {
     width: calc(100% - 36px);
   }

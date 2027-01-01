@@ -7,17 +7,27 @@ from researchpilot.tools.citations import build_source_registry, normalize_url
 from researchpilot.tools.research import tavily_tools
 
 
-def prepare_sources(sources: list[dict[str, Any]]) -> tuple[str, list[dict[str, Any]]]:
+class UnreadableSources(RuntimeError):
+    """No page from this batch could be read."""
+
+
+def prepare_sources(
+    sources: list[dict[str, Any]], page_chars: int | None = None
+) -> tuple[str, list[dict[str, Any]]]:
     """Keep original ids when extraction returns a subset or a different ordering."""
     registry = build_source_registry(sources)
     if not registry:
         raise ValueError("At least one source with a valid URL is required.")
 
-    pages = tavily_tools.extract_page_content([source["url"] for source in registry])[
-        "results"
-    ]
+    urls = [source["url"] for source in registry]
+    response = (
+        tavily_tools.read_pages(urls, page_chars)
+        if page_chars
+        else tavily_tools.extract_page_content(urls)
+    )
+    pages = response["results"]
     if not pages:
-        raise RuntimeError("No source content could be retrieved for analysis.")
+        raise UnreadableSources("No source content could be retrieved for analysis.")
 
     by_url = {normalize_url(page["url"]): page["raw_content"] for page in pages}
     # Keep exactly what was shown to the analyst, indexed by the original ids.
@@ -28,7 +38,7 @@ def prepare_sources(sources: list[dict[str, Any]]) -> tuple[str, list[dict[str, 
         if entry["normalized_url"] in by_url
     ]
     if not readable:
-        raise RuntimeError("Retrieved pages did not contain readable content.")
+        raise UnreadableSources("Retrieved pages did not contain readable content.")
 
     sections = [
         f"SOURCE ID: {entry['id']}\nSOURCE URL: {entry['url']}\n"

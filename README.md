@@ -24,7 +24,7 @@ with Ctrl+C.
 
 ![ResearchPilot web interface in French](docs/interface.png)
 
-The French interface lets you pick a report language, follow the agents,
+The French interface lets you pick a report language and depth, follow the agents,
 review citations and validation issues, and download Markdown. Open
 **Rapport d’exemple** to explore the interface without API keys.
 
@@ -51,6 +51,7 @@ run `uv sync --locked --reinstall-package python-dotenv` once.
 ```sh
 uv run --locked researchpilot "How do city trees affect summer temperatures?"
 uv run --locked researchpilot --language fr --output-dir reports/trees "Îlots de chaleur et arbres urbains"
+uv run --locked researchpilot --depth deep --language fr "Comparer les effets de l’ombre et de l’évapotranspiration en ville"
 uv run --locked researchpilot --no-export "What is urban forestry?"
 ```
 
@@ -58,6 +59,37 @@ Omit the question for an interactive prompt. The report language defaults to
 the language detected by the researcher. The default destination is
 `reports/research_report.md`. A later run in the same directory replaces this
 file. Use a separate directory for each report you want to keep.
+
+## Report depth
+
+The web selector shows only the mode names. The table below lists the
+indicative word counts. Pass `--depth` to the CLI or set `depth` in
+Python or the JSON body of `POST /api/research`. The default is `standard`.
+
+| Mode | Value | Target words | Max planned topics | Target facts per topic | Characters read per page | Max follow-up queries |
+| --- | --- | --- | --- | --- | --- | --- |
+| Synthétique | `brief` | 500–800 | 3 | 2 | 6,000 | 1 |
+| Standard | `standard` | 1,500–2,500 | 5 | 4 | 12,000 | 2 |
+| Approfondi | `deep` | 3,000–5,000 | 7 | 6 | 20,000 | 3 |
+
+The researcher plans subquestions before searching. The analyst reads the
+start of each retrieved page and counts distinct grounded statements by
+planned heading. One optional follow-up pass targets the least documented
+topics first. Each query can add two new pages. Those slots are reserved
+within the twenty-page limit, including sources recalled from memory.
+Only new pages are analyzed again and earlier citation identifiers stay stable.
+
+Word counts are indicative. A narrow question or sparse evidence can yield
+a shorter report. Longer reports use more model calls and may need a larger
+time budget. The same global timeout applies to all modes.
+
+In **Vérification**, each planned question shows the number of matching
+facts and whether the validator found a supported paragraph answering it.
+An unanswered question can coexist with a successful factual check.
+The Python result exposes `validation.coverage` and the web result exposes
+`coverage`. Both contain `topics`, `target` and `followup`. Each topic has
+`heading`, `question`, `facts` and `covered` (true, false or null when unknown).
+The optional progress event `supplement` occurs between `analyst` and `writer`.
 
 ## Local research memory
 
@@ -115,15 +147,16 @@ Markdown only after the worker returns successfully.
 
 ## Reading the result
 
-1. The researcher ranks web results and keeps up to 20 distinct sources.
+1. The researcher creates a plan and ranks web results.
 2. The analyst extracts facts, supporting passages and contradictions from
    readable pages. [Grounding](src/researchpilot/tools/grounding.py) matches
    each excerpt against the text extracted from its cited pages. Only matching
-   references and facts go to the writer. If none match, the run stops before
-   drafting or exporting a report.
-3. The writer drafts sections with source identifiers. The validator checks
-   paragraph support and whether the title and introduction fit the evidence.
-4. The writer has one opportunity to correct citation, evidence or scope
+   references and facts go to the writer. If none match after the optional
+   follow-up, the run stops before drafting or exporting a report.
+3. The writer drafts documented themes separately and synthesizes the title,
+   introduction and conclusion. Single-theme drafts use one call. The validator
+   checks paragraph support, scope and coverage of the planned questions.
+4. The writer has one opportunity to correct citation, evidence, coverage or scope
    issues. A revised draft goes through the checks again.
 
 The Verification tab shows how many proposed facts had matching excerpts
@@ -147,10 +180,13 @@ the export.
 ```python
 from researchpilot import run_research_pilot
 
-result = run_research_pilot("Urban trees and heat", language="fr", output_format=None)
+result = run_research_pilot(
+    "Urban trees and heat", language="fr", depth="deep", output_format=None
+)
 print(result["report"])
 print(result["report_validated"])
 print(result["validation"]["grounding"])
+print(result["validation"]["coverage"])
 print(result["memory"])
 print(result["validation"]["factual"]["unsupported_claims"])
 ```
@@ -161,8 +197,11 @@ Under `src/researchpilot/`, the agents decide when to call a model or a tool.
 The tools handle provider requests and data processing.
 
 - [agents/graph.py](src/researchpilot/agents/graph.py) runs research, analysis
-  and writing in order. The researcher runs its own tool loop. The writer
+  and optional follow-up before writing. The researcher runs its own tool loop. The writer
   requests factual review and can revise the draft once.
+- [depth.py](src/researchpilot/depth.py) defines report profiles.
+  [tools/coverage.py](src/researchpilot/tools/coverage.py) identifies gaps and
+  maps supported paragraphs to planned questions.
 - [agents/memory.py](src/researchpilot/agents/memory.py) handles recall before
   research and saving after validation. [tools/memory.py](src/researchpilot/tools/memory.py)
   handles vector search, persistence and source deduplication.

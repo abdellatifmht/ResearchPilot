@@ -95,7 +95,11 @@ class MemoryTests(unittest.TestCase):
             {"status": "saved", "matched_reports": 1, "added_sources": 1},
         )
         self.analyze.assert_called_once_with(
-            [NEW, OLD], user_query="trees in cities", language="en"
+            [NEW, OLD],
+            user_query="trees in cities",
+            language="en",
+            plan=[],
+            depth="standard",
         )
         self.assertNotIn("previous claim", str(result))
 

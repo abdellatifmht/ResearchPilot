@@ -69,8 +69,18 @@
                   <option value="tr">Turc</option></select
                 ><i data-icon="down"></i
               ></label>
+              <label class="depth-option">
+                <i data-icon="book"></i>
+                <select id="depth" aria-label="Profondeur du rapport" aria-describedby="depth-note">
+                  <option value="brief">Synthétique</option>
+                  <option value="standard" selected>Standard</option>
+                  <option value="deep">Approfondi</option>
+                </select>
+                <i data-icon="down"></i>
+              </label>
               <button class="primary" type="submit">Lancer la recherche<i data-icon="arrow"></i></button>
             </div>
+            <p id="depth-note">Un rapport approfondi peut prendre plus de temps et consommer davantage de crédits.</p>
             <label class="memory-option">
               <input id="memory" type="checkbox" checked />
               Mémoire locale · Réutiliser les sources et conserver les rapports validés
@@ -89,8 +99,9 @@
           <p></p>
           <ol>
             <li data-memory>Consultation de la mémoire</li>
-            <li>Collecte des sources</li>
+            <li>Planification et collecte des sources</li>
             <li>Analyse des données</li>
+            <li id="supplement" hidden>Recherche complémentaire sur les thèmes peu documentés</li>
             <li>Rédaction et vérification</li>
             <li data-memory>Mise à jour de la mémoire</li>
           </ol>
@@ -138,8 +149,13 @@
       <div id="help" hidden>
         <h2>Guide d’utilisation</h2>
         <p>
-          Précisez le sujet, la période et les points à comparer. Choisissez la langue du rapport puis
+          Précisez le sujet, la période et les points à comparer. Choisissez la langue et la profondeur du rapport puis
           lancez la recherche avec le bouton ou Ctrl + Entrée.
+        </p>
+        <p>
+          Le mode choisi ajuste le nombre de thèmes, la longueur des extraits et la recherche
+          complémentaire. Dans Vérification, consultez les questions du plan et repérez celles
+          qui restent sans réponse étayée.
         </p>
         <p>
           Votre question est transmise à Gemini et à Tavily. Les appels utilisent vos quotas. Gardez cet

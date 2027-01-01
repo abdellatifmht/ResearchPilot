@@ -5,6 +5,33 @@ décrit l’installation, les commandes et la configuration actuelles.
 
 ## 1er janvier 2027
 
+### Profondeur des rapports et couverture du sujet
+
+- Le sélecteur affiche uniquement **Synthétique**, **Standard** (par défaut)
+  et **Approfondi**. Les objectifs de longueur restent inchangés et figurent
+  dans le README.
+  Utiliser `--depth brief`, `--depth standard` ou `--depth deep` en ligne
+  de commande. Le paramètre `depth` accepte ces mêmes valeurs dans l’API
+  Python et dans `POST /api/research`. Le [README](README.md) détaille les réglages.
+- Le chercheur décompose le sujet en questions. Selon le mode, l’analyste
+  lit jusqu’à 6 000, 12 000 ou 20 000 caractères par page et vise 2, 4 ou 6
+  faits distincts par thème. Une seule passe complémentaire peut cibler
+  les thèmes les moins documentés. Les nouvelles pages passent par les mêmes
+  contrôles des extraits et les références existantes gardent leur numéro.
+- Le rédacteur développe séparément les thèmes documentés avant de rédiger
+  la synthèse. Le validateur vérifie quelles questions trouvent une réponse
+  dans les paragraphes étayés. Un oubli peut déclencher l’unique correction.
+  L’onglet **Vérification** signale les lacunes qui subsistent. Une couverture
+  partielle reste compatible avec une vérification factuelle réussie.
+- La longueur reste indicative. Les recherches approfondies peuvent consommer
+  plus de crédits et de temps. Le délai global reste inchangé. Sans extrait
+  correspondant aux sources, la rédaction reste bloquée.
+- Les 106 tests hors ligne, Ruff, Pyright, le contrôle de syntaxe JavaScript
+  et la construction du paquet ont réussi. Les trois modes et l’affichage
+  de la couverture ont été testés dans Chromium sur ordinateur et à deux
+  largeurs mobiles avec des réponses simulées. Les longueurs produites
+  par les services réels restent à mesurer.
+
 ### Agent Mémoire avec ChromaDB
 
 - ResearchPilot conserve localement les rapports validés et leurs références.

@@ -5,6 +5,16 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 
+class Topic(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+    heading: str = Field(min_length=1, max_length=120)
+    question: str = Field(min_length=1, max_length=300)
+
+
+class ResearchPlan(BaseModel):
+    topics: list[Topic] = Field(min_length=1)
+
+
 class SourceSummary(BaseModel):
     """Summary of one source."""
 
@@ -101,13 +111,16 @@ class ReportSection(_DraftModel):
     paragraphs: list[ReportParagraph] = Field(min_length=1)
 
 
-class ReportDraft(_DraftModel):
-    """Structured draft returned by the language model."""
+class ReportOverview(_DraftModel):
+    """Opening and closing text synthesized from the drafted sections."""
 
     title: str = Field(min_length=1)
     introduction: str = Field(min_length=1)
-    sections: list[ReportSection] = Field(min_length=1)
     conclusion: str = Field(min_length=1)
+
+
+class ReportDraft(ReportOverview):
+    sections: list[ReportSection] = Field(min_length=1)
 
 
 class ClaimAssessment(BaseModel):
@@ -116,6 +129,7 @@ class ClaimAssessment(BaseModel):
     claim_index: int = Field(ge=0)
     supported: bool
     reason: str = ""
+    topic_indices: list[int] | None = None
 
 
 class FactualValidationReport(BaseModel):

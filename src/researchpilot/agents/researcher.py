@@ -1,11 +1,14 @@
 """Choose search tools, follow up on their results and summarize the research."""
 
+import json
 from typing import Any
 
 from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage
 from langgraph.graph import START, MessagesState, StateGraph
 from langgraph.prebuilt import ToolNode, tools_condition
 
+from researchpilot.depth import PROFILES
+from researchpilot.schemas import ResearchPlan
 from researchpilot.tools.research import (
     filter_sources,
     parse_summary,
@@ -13,7 +16,7 @@ from researchpilot.tools.research import (
     source_records,
     tavily_tools,
 )
-from researchpilot.utils.config import get_model
+from researchpilot.utils.config import get_model, get_structured_model
 from researchpilot.utils.resilience import call_api
 
 SYSTEM_PROMPT = """
@@ -22,7 +25,7 @@ You are the Research Agent of ResearchPilot.
 Your task is to investigate the user's research question using web sources.
 
 Research workflow:
-1. Understand the question and identify its key aspects.
+1. Investigate the question and each planned subquestion. The plan is not evidence.
 2. Call web_search first when web research is needed.
 3. Examine search results and select relevant URLs.
 4. Use extract_page_content to inspect promising pages.
@@ -85,14 +88,39 @@ def build_researcher_graph():
 researcher_graph = build_researcher_graph()
 
 
-def research_agent(query: str) -> dict[str, Any]:
+def plan_research(query: str, language: str, depth: str) -> list[dict[str, str]]:
+    profile = PROFILES[depth]
+    prompt = (
+        "Plan web research. Return distinct topics in order of importance, each "
+        "with a short neutral heading and a self-contained search question naming "
+        "the subject. Respect the requested scope, dates and comparisons. "
+        "Use one topic for a narrow question. Do not invent facts. "
+        f"Use at most {profile.max_topics} topics for a report of roughly "
+        f"{profile.words[0]}–{profile.words[1]} words. "
+        f"Write in {language or 'the language of the question'}."
+    )
+    response = call_api(
+        get_structured_model(ResearchPlan).invoke,
+        [SystemMessage(content=prompt), HumanMessage(content=query)],
+    )
+    topics = {}
+    for topic in ResearchPlan.model_validate(response).topics:
+        topics.setdefault(topic.heading.casefold(), topic.model_dump())
+    return list(topics.values())[: profile.max_topics]
+
+
+def research_agent(
+    query: str, *, language: str = "", depth: str = "standard"
+) -> dict[str, Any]:
     """Run research and return the summary, detected language and ranked sources."""
     query = query.strip()
     if not query:
         raise ValueError("Research query cannot be empty.")
 
+    plan = plan_research(query, language, depth)
+    request = json.dumps({"question": query, "plan": plan}, ensure_ascii=False)
     result = researcher_graph.invoke(
-        {"messages": [HumanMessage(content=query)]}, config={"recursion_limit": 40}
+        {"messages": [HumanMessage(content=request)]}, config={"recursion_limit": 40}
     )
     messages = result["messages"]
     language, summary = parse_summary(messages[-1].content)
@@ -105,6 +133,7 @@ def research_agent(query: str) -> dict[str, Any]:
     ranked = filter_sources(sources) or tavily_tools.search(query, 10)
     return {
         "query": query,
+        "plan": plan,
         "language": language,
         "summary": summary,
         "sources": ranked[:20],

@@ -241,7 +241,7 @@ class WorkerTests(unittest.TestCase):
     def test_worker_transmits_progress_and_result(self):
         program = """
 from researchpilot.agents import graph, worker
-graph.research_agent=lambda question: {"sources":[{"url":"https://example.org"}],"language":"fr"}
+graph.research_agent=lambda question,**kwargs: {"sources":[{"url":"https://example.org"}],"language":"fr"}
 graph.analysis_agent=lambda *args,**kwargs: {"facts":["test"]}
 graph.writer_agent=lambda **kwargs: {"report":"# Résumé", "validation":{"valid":True}}
 worker.main()
